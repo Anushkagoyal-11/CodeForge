@@ -20,16 +20,23 @@ interface HistoryRow {
 export function HistoryView({ onLoadChallengeBundle }: HistoryViewProps) {
   const [items, setItems] = useState<HistoryRow[]>([]);
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const pageSize = 25;
   const [loading, setLoading] = useState(true);
   const [openingId, setOpeningId] = useState<string | null>(null);
 
   useEffect(() => {
+    setLoading(true);
     api
-      .listChallenges()
-      .then((res) => setItems(res.items))
+      .listChallenges(undefined, page, pageSize)
+      .then((res) => {
+        setItems(res.items);
+        setTotal(res.total);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [page]);
 
   const filtered = items.filter((row) => {
     const q = query.trim().toLowerCase();
@@ -166,6 +173,43 @@ export function HistoryView({ onLoadChallengeBundle }: HistoryViewProps) {
               })}
             </tbody>
           </table>
+          {total > pageSize && (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "12px 16px",
+                borderTop: "1px solid #E8E8ED",
+                fontSize: 13,
+                color: "#6E6E73",
+              }}
+            >
+              <span>
+                Page {page} of {Math.max(1, Math.ceil(total / pageSize))} ({total} total)
+              </span>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  className="cf-btn-secondary"
+                  style={{ padding: "5px 12px", fontSize: 12.5 }}
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="cf-btn-secondary"
+                  style={{ padding: "5px 12px", fontSize: 12.5 }}
+                  disabled={page * pageSize >= total}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

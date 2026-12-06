@@ -3,25 +3,33 @@
 from __future__ import annotations
 
 import json
+import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from core.analyzer import AnalyzerError, RepositoryAnalysis, RepositoryAnalyzer
 from core.benchmark import BenchmarkRunner
 from core.challenge_generator import ChallengeGenerator, GenerationError
-from core.config import Config, get_config, get_logger
+from core.config import Config, get_config, get_logger, is_secret_filename, redact_secrets
 from core.quality_evaluator import QualityEvaluator
 from core.repository_manager import RepositoryError, RepositoryManager
 from core.solution_generator import SolutionGenerator
 from core.test_generator import TestGenerator
-from core.validator import ValidationEngine, is_docker_available
+from core.validator import ValidationEngine
 from database.db import DatabaseManager
+from evaluation.mutation.mutator import MutationTester
+from infrastructure.sandbox.docker_runner import is_docker_available
+from services.knowledge_graph.graph import KnowledgeGraph
+from services.repository_tutor.learning_path import build_learning_path
+from services.repository_tutor.tutor import RepositoryTutor
+from services.retrieval.retriever import CodeRetriever
 
 logger = get_logger(__name__)
 
@@ -47,8 +55,43 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def request_id_middleware(request: Request, call_next):
+    req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    request.state.request_id = req_id
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        logger.exception("Unhandled error [%s] %s %s", req_id, request.method, request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Internal server error ({type(exc).__name__})", "request_id": req_id},
+            headers={"X-Request-ID": req_id},
+        )
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Response-Time-Ms"] = f"{(time.perf_counter() - started) * 1000:.1f}"
+    return response
+
+
 class GitHubIngestRequest(BaseModel):
     url: str = Field(..., min_length=1)
+
+
+class RetrieveRequest(BaseModel):
+    query: str = Field(..., min_length=1)
+    focus_file: Optional[str] = None
+    max_results: int = Field(default=6, ge=1, le=20)
+
+
+class TutorAskRequest(BaseModel):
+    question: str = Field(..., min_length=1)
+    focus_file: Optional[str] = None
+    mode: str = Field(default="auto")
+
+
+class LearnProgressRequest(BaseModel):
+    completed_stages: List[int] = Field(default_factory=list)
 
 
 class GenerateChallengesRequest(BaseModel):
@@ -87,11 +130,11 @@ def health() -> Dict[str, Any]:
         "openai_configured": cfg.has_openai_key,
         "openai_model": cfg.openai_model,
         "docker_available": docker_ok,
-        "execution_mode": "docker_sandbox" if docker_ok else "local_subprocess_non_sandboxed",
+        "execution_mode": "docker_sandbox" if docker_ok else "sandbox_unavailable",
         "sandbox_label": (
-            f"Docker Isolated Container ({cfg.docker_image})"
+            f"Docker Hardened Sandbox ({cfg.docker_image})"
             if docker_ok
-            else "Non-Sandboxed Local Subprocess (Docker unavailable)"
+            else "VALIDATION UNAVAILABLE — SANDBOX NOT AVAILABLE"
         ),
     }
 
@@ -219,13 +262,153 @@ def ingest_github(body: GitHubIngestRequest) -> Dict[str, Any]:
 async def ingest_zip(file: UploadFile = File(...)) -> Dict[str, Any]:
     cfg, db = _deps()
     try:
-        raw_bytes = await file.read()
+        chunks: List[bytes] = []
+        total_read = 0
+        while True:
+            chunk = await file.read(65536)
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if total_read > cfg.max_repo_bytes:
+                raise RepositoryError(
+                    f"Uploaded ZIP exceeds maximum allowed size of {cfg.max_repo_size_mb} MB."
+                )
+            chunks.append(chunk)
+        raw_bytes = b"".join(chunks)
         ws = RepositoryManager(cfg).ingest_zip(raw_bytes, filename=file.filename or "upload.zip")
         analysis = RepositoryAnalyzer(cfg).analyze(ws)
         db.save_repository(ws, analysis)
         return {"workspace": ws.to_dict(), "analysis": analysis.to_dict()}
     except (RepositoryError, AnalyzerError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/repositories/{repo_id}/graph")
+def get_repository_graph(
+    repo_id: str,
+    symbol: Optional[str] = None,
+    file: Optional[str] = None,
+) -> Dict[str, Any]:
+    _, db = _deps()
+    analysis = db.get_analysis(repo_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
+    kg = (
+        KnowledgeGraph.from_dict(analysis.knowledge_graph)
+        if analysis.knowledge_graph
+        else KnowledgeGraph(repo_id)
+    )
+    payload: Dict[str, Any] = {
+        "graph": kg.to_dict(),
+        "hierarchies": kg.explore_class_hierarchy(),
+    }
+    if symbol:
+        payload["impact"] = kg.find_impacted_components(symbol)
+        payload["flows"] = kg.trace_execution_flows(symbol)
+        payload["callers"] = kg.find_callers(symbol)
+        payload["tests"] = kg.find_tests_for_symbol(symbol)
+    if file:
+        payload["related_files"] = kg.find_related_files(file)
+        payload["module_dependencies"] = kg.find_module_dependencies(file)
+    return payload
+
+
+@app.get("/api/repositories/{repo_id}/file")
+def read_repository_file(repo_id: str, path: str = Query(..., min_length=1)) -> Dict[str, Any]:
+    _, db = _deps()
+    analysis = db.get_analysis(repo_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
+    root = Path(analysis.root_path).resolve()
+    rel = path.strip().replace("\\", "/")
+    if rel.startswith("/") or ".." in Path(rel).parts or is_secret_filename(Path(rel).name):
+        raise HTTPException(status_code=403, detail="Access to requested path is forbidden.")
+    target = (root / rel).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="Path escapes repository root.") from exc
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail=f"File '{rel}' not found in repository.")
+    content = redact_secrets(target.read_text(encoding="utf-8", errors="replace")[:100000])
+    return {"path": rel, "content": content, "lines": len(content.splitlines())}
+
+
+@app.post("/api/repositories/{repo_id}/retrieve")
+def retrieve_code(repo_id: str, body: RetrieveRequest) -> Dict[str, Any]:
+    cfg, db = _deps()
+    analysis = db.get_analysis(repo_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
+    chunks = CodeRetriever(config=cfg, db=db).retrieve(
+        analysis=analysis,
+        query=body.query,
+        focus_file=body.focus_file,
+        max_results=body.max_results,
+    )
+    return {"chunks": [c.to_dict() for c in chunks]}
+
+
+@app.get("/api/repositories/{repo_id}/tutor")
+def get_tutor_history(repo_id: str) -> Dict[str, Any]:
+    _, db = _deps()
+    analysis = db.get_analysis(repo_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
+    return {"messages": db.list_tutor_messages(repo_id)}
+
+
+@app.post("/api/repositories/{repo_id}/tutor")
+def ask_tutor(repo_id: str, body: TutorAskRequest) -> Dict[str, Any]:
+    cfg, db = _deps()
+    analysis = db.get_analysis(repo_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
+    history = [
+        {"role": m["role"], "content": m["content"]}
+        for m in db.list_tutor_messages(repo_id, limit=12)
+    ]
+    db.save_tutor_message(repo_id, "user", body.question, {"focus_file": body.focus_file})
+    response = RepositoryTutor(config=cfg, db=db).answer(
+        analysis=analysis,
+        question=body.question,
+        focus_file=body.focus_file,
+        history=history,
+        mode=body.mode,
+    )
+    db.save_tutor_message(
+        repo_id,
+        "assistant",
+        response.answer_markdown,
+        {
+            "citations": response.citations,
+            "verified_facts": response.verified_facts,
+            "inferences": response.inferences,
+            "follow_up_questions": response.follow_up_questions,
+            "mode": response.mode,
+        },
+    )
+    return {"response": response.to_dict()}
+
+
+@app.get("/api/repositories/{repo_id}/learn")
+def get_learning_path(repo_id: str) -> Dict[str, Any]:
+    _, db = _deps()
+    analysis = db.get_analysis(repo_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
+    completed = db.get_learning_progress(repo_id)
+    return {"learning_path": build_learning_path(analysis, completed)}
+
+
+@app.post("/api/repositories/{repo_id}/learn/progress")
+def update_learning_progress(repo_id: str, body: LearnProgressRequest) -> Dict[str, Any]:
+    _, db = _deps()
+    analysis = db.get_analysis(repo_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
+    db.save_learning_progress(repo_id, body.completed_stages)
+    return {"learning_path": build_learning_path(analysis, body.completed_stages)}
 
 
 @app.post("/api/challenges/generate")
@@ -255,9 +438,15 @@ def generate_challenges(body: GenerateChallengesRequest) -> Dict[str, Any]:
 
 
 @app.get("/api/challenges")
-def list_challenges(repo_id: Optional[str] = None) -> Dict[str, Any]:
+def list_challenges(
+    repo_id: Optional[str] = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+) -> Dict[str, Any]:
     _, db = _deps()
-    rows = db.list_challenges(repo_id=repo_id, limit=100)
+    offset = (page - 1) * page_size
+    total = db.count_challenges(repo_id=repo_id)
+    rows = db.list_challenges(repo_id=repo_id, limit=page_size, offset=offset)
     repos = {r["repo_id"]: r["name"] for r in db.list_repositories(limit=100)}
     items = []
     for row in rows:
@@ -266,17 +455,19 @@ def list_challenges(repo_id: Optional[str] = None) -> Dict[str, Any]:
         val = db.get_latest_validation(ch.id)
         sol = db.get_solution(ch.id)
         suite = db.get_test_suite(ch.id)
+        mut = db.get_mutation(ch.id)
         items.append(
             {
                 "repo_name": repos.get(ch.repo_id, ch.repo_id),
                 "challenge": ch.to_dict(),
                 "quality": qual.to_dict() if qual else None,
                 "validation": val.to_dict() if val else None,
+                "mutation": mut,
                 "has_solution": sol is not None,
                 "has_tests": suite is not None,
             }
         )
-    return {"items": items}
+    return {"total": total, "page": page, "page_size": page_size, "items": items}
 
 
 @app.get("/api/challenges/{challenge_id}")
@@ -289,6 +480,7 @@ def get_challenge_bundle(challenge_id: str) -> Dict[str, Any]:
     sol = db.get_solution(challenge_id)
     suite = db.get_test_suite(challenge_id)
     val = db.get_latest_validation(challenge_id)
+    mut = db.get_mutation(challenge_id)
     qual = (
         QualityEvaluator().evaluate(ch, analysis, solution=sol, test_suite=suite, validation=val)
         if analysis
@@ -300,6 +492,7 @@ def get_challenge_bundle(challenge_id: str) -> Dict[str, Any]:
         "solution": sol.to_dict() if sol else None,
         "test_suite": suite.to_dict() if suite else None,
         "validation": val.to_dict() if val else None,
+        "mutation": mut,
         "quality": qual.to_dict() if qual else None,
     }
 
@@ -372,6 +565,49 @@ def validate_challenge(challenge_id: str) -> Dict[str, Any]:
     qual = QualityEvaluator().evaluate(ch, analysis, solution=sol, test_suite=suite, validation=report)
     db.update_challenge_quality(challenge_id, qual)
     return {"validation": report.to_dict(), "quality": qual.to_dict()}
+
+
+@app.post("/api/challenges/{challenge_id}/mutate")
+def mutate_challenge(challenge_id: str) -> Dict[str, Any]:
+    cfg, db = _deps()
+    ch = db.get_challenge(challenge_id)
+    if ch is None:
+        raise HTTPException(status_code=404, detail=f"Challenge '{challenge_id}' not found.")
+    analysis = db.get_analysis(ch.repo_id)
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"Analysis for '{ch.repo_id}' not found.")
+    sol = db.get_solution(challenge_id)
+    suite = db.get_test_suite(challenge_id)
+    if sol is None or suite is None:
+        raise HTTPException(status_code=400, detail="Generate solution and tests before mutation testing.")
+
+    mut_report = MutationTester(cfg).run(analysis, sol, suite).to_dict()
+    db.save_mutation(mut_report)
+    return {"mutation": mut_report}
+
+
+@app.get("/api/settings")
+def get_settings() -> Dict[str, Any]:
+    cfg, _ = _deps()
+    return {
+        "runtime": health(),
+        "limits": {
+            "max_repo_size_mb": cfg.max_repo_size_mb,
+            "max_files": cfg.max_files,
+            "max_file_bytes": cfg.max_file_bytes,
+            "test_timeout_seconds": cfg.test_timeout_seconds,
+            "clone_timeout_seconds": cfg.clone_timeout_seconds,
+            "prefer_docker": cfg.prefer_docker,
+            "docker_image": cfg.docker_image,
+            "prompt_version": cfg.prompt_version,
+        },
+    }
+
+
+@app.post("/api/settings/cleanup")
+def cleanup_artifacts(keep_latest_repos: int = Query(default=8, ge=1, le=50)) -> Dict[str, Any]:
+    _, db = _deps()
+    return db.cleanup_old_artifacts(keep_latest_repos=keep_latest_repos)
 
 
 @app.post("/api/benchmarks/run")

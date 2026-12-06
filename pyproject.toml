@@ -1,0 +1,25 @@
+[project]
+name = "codeforge"
+version = "2.0.0"
+description = "AI-Powered Software Repository Intelligence Platform"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "sample_repo/tests"]
+python_files = ["test_*.py"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+extend-exclude = [".venv", "frontend/node_modules", "generated"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.9"
+ignore_missing_imports = true
+warn_unused_ignores = true
+exclude = ["frontend", "generated", "sample_repo"]

@@ -18,7 +18,17 @@ interface OverviewViewProps {
   activeTestSuite: GeneratedTestSuite | null;
   activeValidation: ValidationReport | null;
   onNavigate: (
-    tab: "overview" | "repositories" | "studio" | "solutions" | "validation" | "benchmarks" | "history"
+    tab:
+      | "overview"
+      | "repositories"
+      | "tutor"
+      | "architecture"
+      | "studio"
+      | "solutions"
+      | "validation"
+      | "benchmarks"
+      | "history"
+      | "settings"
   ) => void;
   onSelectChallengeId: (id: string) => void;
 }

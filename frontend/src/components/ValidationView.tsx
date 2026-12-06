@@ -5,6 +5,7 @@ import { api } from "../api";
 import type {
   Challenge,
   GeneratedTestSuite,
+  MutationReport,
   QualityReport,
   ReferenceSolution,
   RepositoryAnalysis,
@@ -23,10 +24,12 @@ interface ValidationViewProps {
   solutionMap: Record<string, ReferenceSolution>;
   testSuiteMap: Record<string, GeneratedTestSuite>;
   validationMap: Record<string, ValidationReport>;
+  mutationMap: Record<string, MutationReport>;
   qualityMap: Record<string, QualityReport>;
   onSelectChallenge: (id: string) => void;
   onTestsGenerated: (challengeId: string, suite: GeneratedTestSuite, qual: QualityReport) => void;
   onValidated: (challengeId: string, report: ValidationReport, qual: QualityReport) => void;
+  onMutated: (challengeId: string, mutation: MutationReport) => void;
   onGoToStudio: () => void;
 }
 
@@ -38,14 +41,16 @@ export function ValidationView({
   solutionMap,
   testSuiteMap,
   validationMap,
+  mutationMap,
   qualityMap,
   onSelectChallenge,
   onTestsGenerated,
   onValidated,
+  onMutated,
   onGoToStudio,
 }: ValidationViewProps) {
   const [mode, setMode] = useState<"auto" | "fallback" | "llm">("auto");
-  const [loadingStep, setLoadingStep] = useState<"tests" | "validate" | null>(null);
+  const [loadingStep, setLoadingStep] = useState<"tests" | "validate" | "mutate" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!analysis || challenges.length === 0) {
@@ -69,6 +74,7 @@ export function ValidationView({
   const solution = solutionMap[challenge.id] ?? null;
   const suite = testSuiteMap[challenge.id] ?? null;
   const report = validationMap[challenge.id] ?? null;
+  const mutation = mutationMap[challenge.id] ?? null;
   const quality = qualityMap[challenge.id] ?? null;
 
   const handleGenerateTests = async () => {
@@ -92,6 +98,19 @@ export function ValidationView({
       onValidated(challenge.id, res.validation, res.quality);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Validation execution failed.");
+    } finally {
+      setLoadingStep(null);
+    }
+  };
+
+  const handleMutate = async () => {
+    setError(null);
+    setLoadingStep("mutate");
+    try {
+      const res = await api.mutateChallenge(challenge.id);
+      onMutated(challenge.id, res.mutation);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Mutation testing failed.");
     } finally {
       setLoadingStep(null);
     }
@@ -186,7 +205,35 @@ export function ValidationView({
           <Play size={14} />
           {loadingStep === "validate" ? "Running Pytest…" : "2. Run Validation"}
         </button>
+
+        <button
+          type="button"
+          className="cf-btn-secondary"
+          style={{ height: 40 }}
+          disabled={loadingStep !== null || !solution || !suite}
+          onClick={handleMutate}
+        >
+          {loadingStep === "mutate" ? "Running Mutants…" : "3. Mutation Testing"}
+        </button>
       </div>
+
+      {!runtime?.docker_available && (
+        <div
+          style={{
+            marginTop: 14,
+            padding: "11px 15px",
+            borderRadius: 10,
+            background: "#FFF8EB",
+            border: "1px solid #F0D7A8",
+            color: "#8C5A00",
+            fontSize: 13,
+          }}
+        >
+          Docker sandbox is unavailable on this host. Untrusted generated code will not fall back to
+          unsandboxed host execution; validation reports{" "}
+          <strong>VALIDATION UNAVAILABLE — SANDBOX NOT AVAILABLE</strong>.
+        </div>
+      )}
 
       {!solution && (
         <div
@@ -261,7 +308,9 @@ export function ValidationView({
                 sub:
                   report.execution_mode === "docker_sandbox"
                     ? "Docker isolated container"
-                    : "Non-sandboxed subprocess",
+                    : report.execution_mode === "sandbox_unavailable"
+                    ? "Sandbox unavailable (strict block)"
+                    : "Controlled test runner",
               },
             ].map((item) => (
               <div key={item.label} className="cf-surface-muted" style={{ padding: "15px 17px" }}>
@@ -283,7 +332,7 @@ export function ValidationView({
                 tone={
                   report.overall_status === "VALIDATED"
                     ? "success"
-                    : report.overall_status === "PARTIAL"
+                    : report.overall_status === "PARTIAL" || report.overall_status === "UNAVAILABLE"
                     ? "warning"
                     : "error"
                 }
@@ -329,9 +378,78 @@ export function ValidationView({
         </motion.div>
       )}
 
-      {/* Generated Test Code */}
+      {/* Mutation Testing Report */}
+      {mutation && (
+        <div className="cf-surface" style={{ padding: 20, marginTop: 24 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <h3 style={{ fontSize: 16, fontWeight: 600, margin: 0 }}>Mutation Testing</h3>
+              <div style={{ fontSize: 13, color: "#6E6E73", marginTop: 4 }}>{mutation.message}</div>
+            </div>
+            <StatusPill
+              label={
+                mutation.mutants_total > 0
+                  ? `${mutation.mutants_killed}/${mutation.mutants_total} killed (${(mutation.mutation_score * 100).toFixed(0)}%)`
+                  : mutation.status
+              }
+              tone={mutation.status.toLowerCase() === "completed" && mutation.mutation_score >= 0.6 ? "success" : "warning"}
+            />
+          </div>
+          {mutation.mutants.length > 0 && (
+            <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 6 }}>
+              {mutation.mutants.map((m) => (
+                <div
+                  key={m.mutant_id}
+                  className="cf-surface-muted"
+                  style={{ padding: "8px 12px", display: "flex", justifyContent: "space-between", fontSize: 12.5 }}
+                >
+                  <span>
+                    <strong className="mono">{m.file_path}:{m.line}</strong> — {m.description}
+                  </span>
+                  <StatusPill
+                    label={m.status.toUpperCase()}
+                    tone={m.status === "killed" ? "success" : m.status === "survived" ? "error" : "warning"}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Generated Test Code & Requirement Traceability */}
       {suite && (
         <div style={{ marginTop: 28 }}>
+          {suite.requirement_traceability && suite.requirement_traceability.length > 0 && (
+            <div className="cf-surface" style={{ marginBottom: 20, overflow: "hidden" }}>
+              <table className="cf-table">
+                <thead>
+                  <tr>
+                    <th>Requirement</th>
+                    <th>Status</th>
+                    <th>Linked Tests</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {suite.requirement_traceability.map((item, idx) => (
+                    <tr key={idx}>
+                      <td style={{ fontSize: 13 }}>{item.requirement}</td>
+                      <td>
+                        <StatusPill
+                          label={item.covered ? "COVERED" : "UNMAPPED"}
+                          tone={item.covered ? "success" : "warning"}
+                        />
+                      </td>
+                      <td className="mono" style={{ fontSize: 12, color: "#6E6E73" }}>
+                        {item.tests.length > 0 ? item.tests.join(", ") : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           <div
             style={{
               display: "flex",
@@ -358,7 +476,7 @@ export function ValidationView({
         </div>
       )}
 
-      {/* 6-Dimension Challenge Quality Breakdown */}
+      {/* 8-Dimension Challenge Quality Breakdown */}
       {quality && (
         <div style={{ marginTop: 32 }}>
           <hr className="cf-divider" />
@@ -437,6 +555,11 @@ export function ValidationView({
                       }}
                     />
                   </div>
+                  {info.explanation && (
+                    <div style={{ fontSize: 11.5, color: "#6E6E73", marginTop: 6, lineHeight: 1.4 }}>
+                      {info.explanation}
+                    </div>
+                  )}
                 </div>
               );
             })}

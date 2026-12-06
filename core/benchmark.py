@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
+import platform
 import re
 import time
 import uuid
@@ -21,6 +23,7 @@ from core.quality_evaluator import QualityEvaluator
 from core.solution_generator import SolutionGenerator
 from core.test_generator import TestGenerator
 from core.validator import ValidationEngine
+from evaluation.mutation.mutator import MutationTester
 
 logger = get_logger(__name__)
 
@@ -110,6 +113,17 @@ class BenchmarkReport:
     difficulty_distribution: Dict[str, int]
     file_coverage_ratio: float
     total_duration_seconds: float
+    repo_url: str = ""
+    base_commit: str = ""
+    model_name: str = ""
+    prompt_version: str = "v2.0"
+    accepted_count: int = 0
+    rejected_count: int = 0
+    mutation_score: Optional[float] = None
+    generation_latency_ms: float = 0.0
+    artifact_hashes: Dict[str, str] = field(default_factory=dict)
+    dependency_versions: Dict[str, str] = field(default_factory=dict)
+    config_snapshot: Dict[str, Any] = field(default_factory=dict)
     items: List[BenchmarkItemRecord] = field(default_factory=list)
     pairwise_matrix: List[List[float]] = field(default_factory=list)
     json_path: str = ""
@@ -121,10 +135,16 @@ class BenchmarkReport:
             "benchmark_id": self.benchmark_id,
             "repo_id": self.repo_id,
             "repo_name": self.repo_name,
+            "repo_url": self.repo_url,
+            "base_commit": self.base_commit,
             "seed": self.seed,
             "mode": self.mode,
+            "model_name": self.model_name,
+            "prompt_version": self.prompt_version,
             "requested_count": self.requested_count,
             "generated_count": self.generated_count,
+            "accepted_count": self.accepted_count,
+            "rejected_count": self.rejected_count,
             "similarity_threshold": self.similarity_threshold,
             "diversity_score": round(self.diversity_score, 4),
             "avg_pairwise_similarity": round(self.avg_pairwise_similarity, 4),
@@ -136,9 +156,14 @@ class BenchmarkReport:
             "validation_pass_rate": round(self.validation_pass_rate, 4),
             "test_pass_rate": round(self.test_pass_rate, 4),
             "avg_quality_score": round(self.avg_quality_score, 2),
+            "mutation_score": round(self.mutation_score, 2) if self.mutation_score is not None else None,
+            "generation_latency_ms": round(self.generation_latency_ms, 2),
             "difficulty_distribution": self.difficulty_distribution,
             "file_coverage_ratio": round(self.file_coverage_ratio, 4),
             "total_duration_seconds": round(self.total_duration_seconds, 3),
+            "artifact_hashes": self.artifact_hashes,
+            "dependency_versions": self.dependency_versions,
+            "config_snapshot": self.config_snapshot,
             "items": [item.to_dict() for item in self.items],
             "pairwise_matrix": self.pairwise_matrix,
             "json_path": self.json_path,
@@ -157,6 +182,7 @@ class BenchmarkRunner:
         self.test_gen = TestGenerator(self.config)
         self.validator = ValidationEngine(self.config)
         self.evaluator = QualityEvaluator()
+        self.mutator = MutationTester(self.config)
 
     def run(
         self,
@@ -167,16 +193,19 @@ class BenchmarkRunner:
         similarity_threshold: float = 0.65,
         execute_validation: bool = True,
         check_repeatability: bool = True,
+        repo_url: str = "",
     ) -> BenchmarkReport:
         start = time.perf_counter()
         bench_id = f"bench-{uuid.uuid4().hex[:8]}"
 
+        gen_start = time.perf_counter()
         challenges = self.challenge_gen.generate(
             analysis=analysis,
             count=count,
             seed=seed,
             mode=mode,
         )
+        gen_latency_ms = (time.perf_counter() - gen_start) * 1000.0
 
         # Pairwise similarity & duplicate detection
         n = len(challenges)
@@ -234,8 +263,17 @@ class BenchmarkRunner:
         passed_tests_all = 0
         quality_scores: List[float] = []
         targeted_files: Set[str] = set()
+        artifact_hashes: Dict[str, str] = {}
+        mutation_scores: List[float] = []
+        accepted_count = 0
+        rejected_count = 0
 
         for c in challenges:
+            ver = c.spec_metadata.get("verification", {})
+            if ver.get("accepted", True):
+                accepted_count += 1
+            else:
+                rejected_count += 1
             c_start = time.perf_counter()
             targeted_files.update(c.relevant_files)
             solution = None
@@ -260,10 +298,23 @@ class BenchmarkRunner:
             except Exception as exc:
                 logger.warning("Benchmark test generation failed for %s: %s", c.id, exc)
 
+            blob = json.dumps(
+                {
+                    "challenge": c.to_dict(),
+                    "solution": solution.to_dict() if solution else None,
+                    "tests": test_suite.test_code if test_suite else None,
+                },
+                sort_keys=True,
+            )
+            artifact_hashes[c.id] = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
             if execute_validation and solution is not None and test_suite is not None:
                 validation = self.validator.validate(analysis, solution, test_suite)
                 if validation.overall_status == "VALIDATED":
                     validated_success += 1
+                    mut_rep = self.mutator.run(analysis, solution, test_suite, max_mutants=3)
+                    if mut_rep.status == "completed":
+                        mutation_scores.append(mut_rep.mutation_score)
                 total_tests_all += validation.total_tests
                 passed_tests_all += validation.passed_tests
                 val_status = validation.overall_status
@@ -308,10 +359,16 @@ class BenchmarkRunner:
             benchmark_id=bench_id,
             repo_id=analysis.repo_id,
             repo_name=analysis.repo_name,
+            repo_url=repo_url,
+            base_commit=analysis.commit_hash,
             seed=seed,
             mode=challenges[0].generation_mode if challenges else mode,
+            model_name=self.config.openai_model if (challenges and challenges[0].generation_mode == "llm") else "deterministic-ast-v2",
+            prompt_version=self.config.prompt_version,
             requested_count=count,
             generated_count=n,
+            accepted_count=accepted_count,
+            rejected_count=rejected_count,
             similarity_threshold=similarity_threshold,
             diversity_score=diversity,
             avg_pairwise_similarity=avg_sim,
@@ -323,9 +380,19 @@ class BenchmarkRunner:
             validation_pass_rate=(validated_success / n) if (n and execute_validation) else 0.0,
             test_pass_rate=(passed_tests_all / total_tests_all) if total_tests_all else 0.0,
             avg_quality_score=(sum(quality_scores) / len(quality_scores)) if quality_scores else 0.0,
+            mutation_score=(sum(mutation_scores) / len(mutation_scores)) if mutation_scores else None,
+            generation_latency_ms=gen_latency_ms,
             difficulty_distribution=diff_dist,
             file_coverage_ratio=file_cov,
             total_duration_seconds=time.perf_counter() - start,
+            artifact_hashes=artifact_hashes,
+            dependency_versions={"python": platform.python_version()},
+            config_snapshot={
+                "prefer_docker": self.config.prefer_docker,
+                "docker_image": self.config.docker_image,
+                "similarity_threshold": similarity_threshold,
+                "execute_validation": execute_validation,
+            },
             items=records,
             pairwise_matrix=matrix,
         )

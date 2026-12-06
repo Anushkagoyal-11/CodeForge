@@ -3,10 +3,13 @@ import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   Activity,
   BarChart3,
+  BookOpen,
   Code2,
   FolderGit2,
+  GitBranch,
   History,
   LayoutGrid,
+  Settings,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -15,19 +18,23 @@ import type {
   Challenge,
   DashboardPayload,
   GeneratedTestSuite,
+  MutationReport,
   QualityReport,
   ReferenceSolution,
   RepositoryAnalysis,
   ValidationReport,
 } from "./types";
+import { ArchitectureView } from "./components/ArchitectureView";
 import { BenchmarksView } from "./components/BenchmarksView";
 import { CodeForgeMark, StatusPill } from "./components/Common";
 import { HistoryView } from "./components/HistoryView";
 import { LandingPage } from "./components/LandingPage";
 import { OverviewView } from "./components/OverviewView";
 import { RepositoriesView } from "./components/RepositoriesView";
+import { SettingsView } from "./components/SettingsView";
 import { SolutionsView } from "./components/SolutionsView";
 import { StudioView } from "./components/StudioView";
+import { TutorView } from "./components/TutorView";
 import { ValidationView } from "./components/ValidationView";
 
 const APPLE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
@@ -35,20 +42,26 @@ const APPLE_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 type WorkspaceTab =
   | "overview"
   | "repositories"
+  | "tutor"
+  | "architecture"
   | "studio"
   | "solutions"
   | "validation"
   | "benchmarks"
-  | "history";
+  | "history"
+  | "settings";
 
 const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
   { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "repositories", label: "Repositories", icon: FolderGit2 },
+  { id: "tutor", label: "Repository Tutor", icon: BookOpen },
+  { id: "architecture", label: "Architecture", icon: GitBranch },
   { id: "studio", label: "Challenge Studio", icon: Sparkles },
   { id: "solutions", label: "Solutions", icon: Code2 },
   { id: "validation", label: "Validation", icon: ShieldCheck },
   { id: "benchmarks", label: "Benchmarks", icon: BarChart3 },
   { id: "history", label: "History", icon: History },
+  { id: "settings", label: "Settings", icon: Settings },
 ];
 
 export default function App() {
@@ -62,6 +75,7 @@ export default function App() {
   const [solutionMap, setSolutionMap] = useState<Record<string, ReferenceSolution>>({});
   const [testSuiteMap, setTestSuiteMap] = useState<Record<string, GeneratedTestSuite>>({});
   const [validationMap, setValidationMap] = useState<Record<string, ValidationReport>>({});
+  const [mutationMap, setMutationMap] = useState<Record<string, MutationReport>>({});
   const [qualityMap, setQualityMap] = useState<Record<string, QualityReport>>({});
 
   const hydrateRepoChallenges = useCallback(async (repoId: string) => {
@@ -70,6 +84,7 @@ export default function App() {
       const repoChallenges = res.items.map((i) => i.challenge);
       const nextQual: Record<string, QualityReport> = {};
       const nextVal: Record<string, ValidationReport> = {};
+      const nextMut: Record<string, MutationReport> = {};
       const nextSol: Record<string, ReferenceSolution> = {};
       const nextTests: Record<string, GeneratedTestSuite> = {};
 
@@ -85,6 +100,7 @@ export default function App() {
           if (bundle.solution) nextSol[repoChallenges[0].id] = bundle.solution;
           if (bundle.test_suite) nextTests[repoChallenges[0].id] = bundle.test_suite;
           if (bundle.validation) nextVal[repoChallenges[0].id] = bundle.validation;
+          if (bundle.mutation) nextMut[repoChallenges[0].id] = bundle.mutation;
           if (bundle.quality) nextQual[repoChallenges[0].id] = bundle.quality;
         } catch {
           // ignore
@@ -95,6 +111,7 @@ export default function App() {
       setSelectedChallengeId(repoChallenges[0]?.id ?? null);
       setQualityMap(nextQual);
       setValidationMap(nextVal);
+      setMutationMap(nextMut);
       setSolutionMap(nextSol);
       setTestSuiteMap(nextTests);
     } catch {
@@ -140,6 +157,7 @@ export default function App() {
     setSolutionMap({});
     setTestSuiteMap({});
     setValidationMap({});
+    setMutationMap({});
     setQualityMap({});
     await hydrateRepoChallenges(loaded.repo_id);
     await refreshDashboard();
@@ -158,6 +176,9 @@ export default function App() {
         }
         if (bundle.validation) {
           setValidationMap((prev) => ({ ...prev, [id]: bundle.validation! }));
+        }
+        if (bundle.mutation) {
+          setMutationMap((prev) => ({ ...prev, [id]: bundle.mutation! }));
         }
         if (bundle.quality) {
           setQualityMap((prev) => ({ ...prev, [id]: bundle.quality! }));
@@ -195,6 +216,9 @@ export default function App() {
     }
     if (bundle.validation) {
       setValidationMap((prev) => ({ ...prev, [bundle.challenge.id]: bundle.validation! }));
+    }
+    if (bundle.mutation) {
+      setMutationMap((prev) => ({ ...prev, [bundle.challenge.id]: bundle.mutation! }));
     }
     if (bundle.quality) {
       setQualityMap((prev) => ({ ...prev, [bundle.challenge.id]: bundle.quality! }));
@@ -296,9 +320,9 @@ export default function App() {
                     label={
                       dashboard?.runtime.docker_available
                         ? "Docker Sandbox"
-                        : "Local Subprocess"
+                        : "Sandbox Unavailable"
                     }
-                    tone={dashboard?.runtime.docker_available ? "success" : "neutral"}
+                    tone={dashboard?.runtime.docker_available ? "success" : "warning"}
                   />
                 </div>
 
@@ -359,6 +383,21 @@ export default function App() {
                     />
                   )}
 
+                  {activeTab === "tutor" && (
+                    <TutorView
+                      analysis={analysis}
+                      onGoToRepositories={() => setActiveTab("repositories")}
+                      onGoToStudio={() => setActiveTab("studio")}
+                    />
+                  )}
+
+                  {activeTab === "architecture" && (
+                    <ArchitectureView
+                      analysis={analysis}
+                      onGoToRepositories={() => setActiveTab("repositories")}
+                    />
+                  )}
+
                   {activeTab === "studio" && (
                     <StudioView
                       analysis={analysis}
@@ -400,6 +439,7 @@ export default function App() {
                       solutionMap={solutionMap}
                       testSuiteMap={testSuiteMap}
                       validationMap={validationMap}
+                      mutationMap={mutationMap}
                       qualityMap={qualityMap}
                       onSelectChallenge={handleSelectChallenge}
                       onTestsGenerated={(cid, suite, qual) => {
@@ -411,6 +451,9 @@ export default function App() {
                         setValidationMap((prev) => ({ ...prev, [cid]: rep }));
                         setQualityMap((prev) => ({ ...prev, [cid]: qual }));
                         refreshDashboard();
+                      }}
+                      onMutated={(cid, mut) => {
+                        setMutationMap((prev) => ({ ...prev, [cid]: mut }));
                       }}
                       onGoToStudio={() => setActiveTab("studio")}
                     />
@@ -427,6 +470,8 @@ export default function App() {
                   {activeTab === "history" && (
                     <HistoryView onLoadChallengeBundle={handleLoadChallengeBundle} />
                   )}
+
+                  {activeTab === "settings" && <SettingsView />}
                 </motion.div>
               </AnimatePresence>
             </main>

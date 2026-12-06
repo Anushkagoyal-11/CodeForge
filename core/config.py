@@ -190,6 +190,8 @@ class Config:
     docker_image: str = field(
         default_factory=lambda: os.getenv("CODEFORGE_DOCKER_IMAGE", "python:3.11-slim")
     )
+    allow_unsafe_local_for_tests: bool = False
+    prompt_version: str = "v2.0"
     log_level: str = field(default_factory=lambda: os.getenv("CODEFORGE_LOG_LEVEL", "INFO"))
 
     def __post_init__(self) -> None:

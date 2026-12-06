@@ -282,6 +282,17 @@ export function RepositoriesView({
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <StatusPill label={analysis.primary_language} tone="accent" />
+              {analysis.commit_hash && (
+                <StatusPill label={`commit ${analysis.commit_hash.slice(0, 8)}`} />
+              )}
+              {analysis.language_support &&
+                Object.entries(analysis.language_support).map(([lang, level]) => (
+                  <StatusPill
+                    key={`support-${lang}`}
+                    label={`${lang}: ${level}`}
+                    tone={level === "full" ? "success" : level === "partial" ? "warning" : "neutral"}
+                  />
+                ))}
               {analysis.frameworks.map((fw) => (
                 <StatusPill key={fw} label={fw} />
               ))}

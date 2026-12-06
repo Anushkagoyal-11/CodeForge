@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from core.analyzer import RepositoryAnalysis
 from core.benchmark import BenchmarkReport
@@ -107,7 +108,66 @@ class DatabaseManager:
                     report_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS embedding_cache (
+                    repo_id TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    symbol_name TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    vector_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (repo_id, file_path, symbol_name, content_hash)
+                );
+
+                CREATE TABLE IF NOT EXISTS tutor_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    metadata_json TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS learning_progress (
+                    repo_id TEXT PRIMARY KEY,
+                    completed_stages_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS mutations (
+                    challenge_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    mutants_total INTEGER NOT NULL,
+                    mutants_killed INTEGER NOT NULL,
+                    mutation_score REAL NOT NULL,
+                    report_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
+            )
+            self._run_migrations(conn)
+
+    @staticmethod
+    def _run_migrations(conn: sqlite3.Connection) -> None:
+        applied = {
+            row["version"]
+            for row in conn.execute("SELECT version FROM schema_migrations").fetchall()
+        }
+        if 1 not in applied:
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(repositories)").fetchall()
+            }
+            if "commit_hash" not in cols:
+                conn.execute("ALTER TABLE repositories ADD COLUMN commit_hash TEXT NOT NULL DEFAULT ''")
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?)",
+                (datetime.now(timezone.utc).isoformat(),),
             )
 
     def save_repository(
@@ -117,8 +177,8 @@ class DatabaseManager:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO repositories
-                (repo_id, name, source_type, source_value, primary_language, total_files, total_lines, analysis_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (repo_id, name, source_type, source_value, primary_language, total_files, total_lines, analysis_json, created_at, commit_hash)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     workspace.repo_id,
@@ -130,6 +190,7 @@ class DatabaseManager:
                     analysis.total_lines,
                     json.dumps(analysis.to_dict()),
                     workspace.created_at,
+                    workspace.commit_hash or analysis.commit_hash,
                 ),
             )
 
@@ -194,16 +255,29 @@ class DatabaseManager:
             json.dumps(payload, indent=2), encoding="utf-8"
         )
 
-    def list_challenges(self, repo_id: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    def count_challenges(self, repo_id: Optional[str] = None) -> int:
+        with self._connect() as conn:
+            if repo_id:
+                return int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM challenges WHERE repo_id = ?", (repo_id,)
+                    ).fetchone()[0]
+                )
+            return int(conn.execute("SELECT COUNT(*) FROM challenges").fetchone()[0])
+
+    def list_challenges(
+        self, repo_id: Optional[str] = None, limit: int = 100, offset: int = 0
+    ) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             if repo_id:
                 rows = conn.execute(
-                    "SELECT * FROM challenges WHERE repo_id = ? ORDER BY created_at DESC LIMIT ?",
-                    (repo_id, limit),
+                    "SELECT * FROM challenges WHERE repo_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (repo_id, limit, offset),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM challenges ORDER BY created_at DESC LIMIT ?", (limit,)
+                    "SELECT * FROM challenges ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (limit, offset),
                 ).fetchall()
         results: List[Dict[str, Any]] = []
         for r in rows:
@@ -384,3 +458,143 @@ class DatabaseManager:
             "total_tests_executed": total_t,
             "total_tests_passed": passed_t,
         }
+
+    def get_cached_embedding(
+        self, repo_id: str, file_path: str, symbol_name: str, content_hash: str
+    ) -> Optional[List[float]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT vector_json FROM embedding_cache
+                WHERE repo_id = ? AND file_path = ? AND symbol_name = ? AND content_hash = ?
+                """,
+                (repo_id, file_path, symbol_name, content_hash),
+            ).fetchone()
+        return json.loads(row["vector_json"]) if row else None
+
+    def save_cached_embedding(
+        self,
+        repo_id: str,
+        file_path: str,
+        symbol_name: str,
+        content_hash: str,
+        vector: List[float],
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO embedding_cache
+                (repo_id, file_path, symbol_name, content_hash, vector_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    repo_id,
+                    file_path,
+                    symbol_name,
+                    content_hash,
+                    json.dumps(vector),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+
+    def save_tutor_message(
+        self,
+        repo_id: str,
+        role: str,
+        content: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO tutor_messages (repo_id, role, content, metadata_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    repo_id,
+                    role,
+                    content,
+                    json.dumps(metadata or {}),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+
+    def list_tutor_messages(self, repo_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, repo_id, role, content, metadata_json, created_at
+                FROM tutor_messages WHERE repo_id = ? ORDER BY id ASC LIMIT ?
+                """,
+                (repo_id, limit),
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            item["metadata"] = json.loads(r["metadata_json"]) if r["metadata_json"] else {}
+            out.append(item)
+        return out
+
+    def get_learning_progress(self, repo_id: str) -> List[int]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT completed_stages_json FROM learning_progress WHERE repo_id = ?",
+                (repo_id,),
+            ).fetchone()
+        return list(json.loads(row["completed_stages_json"])) if row else []
+
+    def save_learning_progress(self, repo_id: str, completed_stages: List[int]) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO learning_progress (repo_id, completed_stages_json, updated_at)
+                VALUES (?, ?, ?)
+                """,
+                (
+                    repo_id,
+                    json.dumps(sorted(set(int(x) for x in completed_stages))),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+
+    def save_mutation(self, report: Dict[str, Any]) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO mutations
+                (challenge_id, status, mutants_total, mutants_killed, mutation_score, report_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    report["challenge_id"],
+                    report["status"],
+                    int(report.get("mutants_total", 0)),
+                    int(report.get("mutants_killed", 0)),
+                    float(report.get("mutation_score", 0.0)),
+                    json.dumps(report),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+
+    def get_mutation(self, challenge_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT report_json FROM mutations WHERE challenge_id = ?",
+                (challenge_id,),
+            ).fetchone()
+        return json.loads(row["report_json"]) if row else None
+
+    def cleanup_old_artifacts(self, keep_latest_repos: int = 8) -> Dict[str, int]:
+        """Retention policy pruning older ingested repository directories on disk."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT repo_id FROM repositories ORDER BY created_at DESC"
+            ).fetchall()
+        keep_ids = {r["repo_id"] for r in rows[:keep_latest_repos]}
+        removed_dirs = 0
+        if self.config.repos_dir.is_dir():
+            for child in self.config.repos_dir.iterdir():
+                if child.is_dir() and child.name not in keep_ids:
+                    shutil.rmtree(child, ignore_errors=True)
+                    removed_dirs += 1
+        return {"kept_repos": len(keep_ids), "removed_snapshot_dirs": removed_dirs}

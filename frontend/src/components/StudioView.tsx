@@ -280,6 +280,16 @@ export function StudioView({
                         tone="success"
                       />
                     )}
+                    {activeChallenge.spec_metadata?.verification && (
+                      <StatusPill
+                        label={
+                          activeChallenge.spec_metadata.verification.accepted
+                            ? "Gates Verified"
+                            : "Gate Warnings"
+                        }
+                        tone={activeChallenge.spec_metadata.verification.accepted ? "success" : "warning"}
+                      />
+                    )}
                   </div>
 
                   <div style={{ display: "flex", gap: 8 }}>

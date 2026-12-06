@@ -73,6 +73,32 @@ export interface RepositoryAnalysis {
   existing_features: string[];
   feature_opportunities: { area: string; target: string; description: string }[];
   warnings: string[];
+  commit_hash?: string;
+  language_support?: Record<string, string>;
+  knowledge_graph?: {
+    repo_id: string;
+    node_count: number;
+    edge_count: number;
+    nodes: {
+      id: string;
+      kind: string;
+      name: string;
+      qualified_name: string;
+      file_path: string;
+      language: string;
+      line_start: number;
+      line_end: number;
+      signature?: string;
+    }[];
+    edges: {
+      source: string;
+      target: string;
+      edge_type: string;
+      confidence: string;
+      file_path: string;
+      line: number;
+    }[];
+  };
 }
 
 export interface Challenge {
@@ -93,12 +119,21 @@ export interface Challenge {
   archetype: string;
   target_module: string;
   target_symbol: string;
+  spec_metadata?: {
+    target_file?: string;
+    verification?: {
+      accepted: boolean;
+      checks: { gate: string; passed: boolean; detail: string }[];
+      rejection_reasons: string[];
+    };
+  };
   created_at: string;
 }
 
 export interface QualityDimension {
   score: number;
   max: number;
+  explanation?: string;
 }
 
 export interface QualityReport {
@@ -133,7 +168,67 @@ export interface GeneratedTestSuite {
   categories_covered: string[];
   test_count: number;
   generation_mode: string;
+  requirement_traceability?: {
+    requirement: string;
+    covered: boolean;
+    tests: string[];
+  }[];
   created_at: string;
+}
+
+export interface MutationReport {
+  challenge_id: string;
+  status: string;
+  mutants_total: number;
+  mutants_killed: number;
+  mutants_survived: number;
+  mutation_score: number;
+  execution_mode: string;
+  message: string;
+  mutants: {
+    mutant_id: string;
+    file_path: string;
+    description: string;
+    line: number;
+    status: string;
+  }[];
+}
+
+export interface TutorResponsePayload {
+  question: string;
+  answer_markdown: string;
+  verified_facts: string[];
+  inferences: string[];
+  citations: {
+    file_path: string;
+    symbol_name: string;
+    line_start: number;
+    line_end: number;
+  }[];
+  follow_up_questions: string[];
+  mode: string;
+  created_at: string;
+}
+
+export interface LearningPathPayload {
+  repo_id: string;
+  repo_name: string;
+  total_stages: number;
+  completed_count: number;
+  stages: {
+    stage: number;
+    title: string;
+    explanation: string;
+    relevant_files: string[];
+    important_symbols: string[];
+    example_questions: string[];
+    knowledge_check: {
+      question: string;
+      options: string[];
+      answer: string;
+    };
+    completed: boolean;
+  }[];
 }
 
 export interface TestCaseResult {
@@ -213,6 +308,13 @@ export interface BenchmarkReport {
   difficulty_distribution: Record<string, number>;
   file_coverage_ratio: number;
   total_duration_seconds: number;
+  accepted_count?: number;
+  rejected_count?: number;
+  mutation_score?: number | null;
+  generation_latency_ms?: number;
+  base_commit?: string;
+  model_name?: string;
+  prompt_version?: string;
   items: BenchmarkItemRecord[];
   pairwise_matrix: number[][];
   created_at: string;

@@ -291,6 +291,14 @@ export function BenchmarksView({
                 val: `${active.avg_quality_score.toFixed(1)}`,
                 sub: `File coverage: ${(active.file_coverage_ratio * 100).toFixed(0)}%`,
               },
+              {
+                label: "Acceptance & Mutation",
+                val: `${active.accepted_count ?? active.generated_count} ok / ${active.rejected_count ?? 0} rej`,
+                sub:
+                  active.mutation_score != null
+                    ? `Mutation score: ${(active.mutation_score * 100).toFixed(0)}%`
+                    : `Latency: ${active.generation_latency_ms ?? 0}ms`,
+              },
             ].map((m) => (
               <div key={m.label} className="cf-surface-muted" style={{ padding: "15px 17px" }}>
                 <div style={{ fontSize: 12, color: "#6E6E73" }}>{m.label}</div>

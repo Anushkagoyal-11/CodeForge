@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 from core.analyzer import RepositoryAnalysis
 from core.challenge_generator import Challenge, GenerationError, call_openai_json
 from core.config import Config, get_config, get_logger
+from services.challenge_generation.verifier import build_requirement_traceability
 
 logger = get_logger(__name__)
 
@@ -27,6 +28,7 @@ class GeneratedTestSuite:
     categories_covered: List[str] = field(default_factory=list)
     test_count: int = 0
     generation_mode: str = "fallback"
+    requirement_traceability: List[Dict[str, Any]] = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def to_dict(self) -> Dict[str, Any]:
@@ -37,6 +39,7 @@ class GeneratedTestSuite:
             "categories_covered": self.categories_covered,
             "test_count": self.test_count,
             "generation_mode": self.generation_mode,
+            "requirement_traceability": self.requirement_traceability,
             "created_at": self.created_at,
         }
 
@@ -49,6 +52,7 @@ class GeneratedTestSuite:
             categories_covered=list(data.get("categories_covered", [])),
             test_count=int(data.get("test_count", 0)),
             generation_mode=data.get("generation_mode", "fallback"),
+            requirement_traceability=list(data.get("requirement_traceability", [])),
             created_at=data.get("created_at", datetime.now(timezone.utc).isoformat()),
         )
 
@@ -189,6 +193,7 @@ Return JSON with:
                     categories_covered=detect_test_categories(code),
                     test_count=test_count,
                     generation_mode="llm",
+                    requirement_traceability=build_requirement_traceability(challenge, code),
                 )
             except GenerationError as exc:
                 last_error = exc
@@ -227,6 +232,7 @@ Return JSON with:
             categories_covered=categories,
             test_count=test_count,
             generation_mode="fallback",
+            requirement_traceability=build_requirement_traceability(challenge, test_code),
         )
 
     @staticmethod

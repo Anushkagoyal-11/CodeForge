@@ -51,6 +51,7 @@ class RepositoryWorkspace:
     ignored_count: int = 0
     secret_files_excluded: List[str] = field(default_factory=list)
     total_bytes: int = 0
+    commit_hash: str = ""
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def to_dict(self) -> Dict[str, object]:
@@ -64,6 +65,7 @@ class RepositoryWorkspace:
             "ignored_count": self.ignored_count,
             "secret_files_excluded": self.secret_files_excluded,
             "total_bytes": self.total_bytes,
+            "commit_hash": self.commit_hash,
             "created_at": self.created_at,
         }
 
@@ -262,19 +264,26 @@ class RepositoryManager:
         try:
             env = os.environ.copy()
             env["GIT_TERMINAL_PROMPT"] = "0"
-            Repo.clone_from(
+            repo = Repo.clone_from(
                 clone_url,
                 str(dest_dir),
                 depth=1,
                 kill_after_timeout=self.config.clone_timeout_seconds,
                 env=env,
             )
+            commit_hash = ""
+            try:
+                commit_hash = repo.head.commit.hexsha
+            except Exception:
+                commit_hash = ""
             # Remove .git metadata from the snapshot to save space & keep clean
             git_dir = dest_dir / ".git"
             if git_dir.exists():
                 shutil.rmtree(git_dir, ignore_errors=True)
 
-            return self._build_workspace(repo_id, repo_name, "github", url.strip(), dest_dir)
+            ws = self._build_workspace(repo_id, repo_name, "github", url.strip(), dest_dir)
+            ws.commit_hash = commit_hash
+            return ws
         except GitCommandError as exc:
             shutil.rmtree(dest_dir, ignore_errors=True)
             msg = str(exc)

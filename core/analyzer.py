@@ -10,6 +10,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from analyzers.base import LanguageAnalysisResult
+from analyzers.cpp.cpp_analyzer import CppAnalyzer
+from analyzers.python.python_analyzer import PythonAnalyzer
+from analyzers.typescript.ts_analyzer import TypeScriptAnalyzer
 from core.config import (
     Config,
     LANGUAGE_MAP,
@@ -19,6 +23,7 @@ from core.config import (
     redact_secrets,
 )
 from core.repository_manager import RepositoryWorkspace
+from services.knowledge_graph.graph import KnowledgeGraph
 
 logger = get_logger(__name__)
 
@@ -154,6 +159,10 @@ class RepositoryAnalysis:
     existing_features: List[str]
     feature_opportunities: List[Dict[str, str]]
     warnings: List[str] = field(default_factory=list)
+    commit_hash: str = ""
+    language_support: Dict[str, str] = field(default_factory=dict)
+    language_results: List[Dict[str, Any]] = field(default_factory=list)
+    knowledge_graph: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -173,6 +182,10 @@ class RepositoryAnalysis:
             "existing_features": self.existing_features,
             "feature_opportunities": self.feature_opportunities,
             "warnings": self.warnings,
+            "commit_hash": self.commit_hash,
+            "language_support": self.language_support,
+            "language_results": self.language_results,
+            "knowledge_graph": self.knowledge_graph,
         }
 
     @classmethod
@@ -221,6 +234,10 @@ class RepositoryAnalysis:
             existing_features=data.get("existing_features", []),
             feature_opportunities=data.get("feature_opportunities", []),
             warnings=data.get("warnings", []),
+            commit_hash=data.get("commit_hash", ""),
+            language_support=data.get("language_support", {}),
+            language_results=data.get("language_results", []),
+            knowledge_graph=data.get("knowledge_graph", {}),
         )
 
     def non_test_modules(self) -> List[ModuleInfo]:
@@ -438,6 +455,20 @@ class RepositoryAnalyzer:
         feature_opportunities = self._detect_feature_opportunities(modules, test_files)
         tree = _build_directory_tree(workspace.files)
 
+        # Run multi-language AST analyzers and construct unified Knowledge Graph
+        lang_results: List[LanguageAnalysisResult] = []
+        language_support: Dict[str, str] = {}
+        for sub_analyzer in (PythonAnalyzer(), TypeScriptAnalyzer(), CppAnalyzer()):
+            res = sub_analyzer.analyze(root, files=workspace.files)
+            if res.files:
+                lang_results.append(res)
+                language_support[res.language] = res.support_status
+                for w in res.warnings[:5]:
+                    if w not in warnings:
+                        warnings.append(w)
+
+        kg = KnowledgeGraph.from_language_results(workspace.repo_id, lang_results)
+
         analysis = RepositoryAnalysis(
             repo_id=workspace.repo_id,
             repo_name=workspace.name,
@@ -455,6 +486,10 @@ class RepositoryAnalyzer:
             existing_features=existing_features,
             feature_opportunities=feature_opportunities,
             warnings=warnings,
+            commit_hash=workspace.commit_hash,
+            language_support=language_support,
+            language_results=[r.to_dict() for r in lang_results],
+            knowledge_graph=kg.to_dict(),
         )
         logger.info(
             "Analyzed '%s': primary=%s, modules=%d, tests=%d, frameworks=%s",

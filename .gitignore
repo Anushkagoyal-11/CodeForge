@@ -20,6 +20,9 @@ frontend/dist/
 
 # Runtime Generated Data
 generated/repos/
+generated/challenges/*.json
+generated/reports/*.json
+generated/reports/*.csv
 generated/codeforge.db
 generated/codeforge.db-*
 

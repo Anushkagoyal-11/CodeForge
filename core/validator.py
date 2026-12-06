@@ -18,6 +18,7 @@ from core.config import Config, get_config, get_logger
 from core.repository_manager import RepositoryManager
 from core.solution_generator import ReferenceSolution, validate_relative_path
 from core.test_generator import GeneratedTestSuite
+from infrastructure.sandbox.docker_runner import build_docker_pytest_command, is_docker_available
 
 logger = get_logger(__name__)
 
@@ -129,24 +130,6 @@ class ValidationReport:
         )
 
 
-def is_docker_available() -> bool:
-    """Return True only if the Docker CLI exists and the daemon responds."""
-    docker_bin = shutil.which("docker")
-    if not docker_bin:
-        return False
-    try:
-        proc = subprocess.run(
-            [docker_bin, "info"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=3,
-            check=False,
-        )
-        return proc.returncode == 0
-    except Exception:
-        return False
-
-
 def _sanitized_subprocess_env(work_dir: Path) -> Dict[str, str]:
     """Create a minimal environment stripping host secrets from executed test code."""
     clean: Dict[str, str] = {}
@@ -225,11 +208,27 @@ class ValidationEngine:
         start_time = time.perf_counter()
 
         use_docker = self.config.prefer_docker and is_docker_available()
-        exec_mode = "docker_sandbox" if use_docker else "local_subprocess_non_sandboxed"
+        if not use_docker and not self.config.allow_unsafe_local_for_tests:
+            return ValidationReport(
+                challenge_id=solution.challenge_id,
+                total_tests=0,
+                passed_tests=0,
+                failed_tests=0,
+                execution_status="sandbox_unavailable",
+                overall_status="UNAVAILABLE",
+                execution_mode="sandbox_unavailable",
+                sandbox_label="VALIDATION UNAVAILABLE — SANDBOX NOT AVAILABLE",
+                duration_seconds=time.perf_counter() - start_time,
+                error_messages=[
+                    "VALIDATION UNAVAILABLE — SANDBOX NOT AVAILABLE: Docker sandbox is required. Untrusted code execution on the host is disabled by default."
+                ],
+            )
+
+        exec_mode = "docker_sandbox" if use_docker else "unsafe_local_test_only"
         sandbox_label = (
-            f"Docker Isolated Container ({self.config.docker_image}, network=none)"
+            f"Docker Hardened Sandbox ({self.config.docker_image}, non-root, network=none, read-only)"
             if use_docker
-            else "Non-Sandboxed Local Subprocess (Docker unavailable)"
+            else "UNSAFE LOCAL TEST SUBPROCESS (explicit test override)"
         )
 
         try:
@@ -382,30 +381,12 @@ class ValidationEngine:
     ) -> Tuple[int, str, bool]:
         """Run pytest cleanly without invoking a shell."""
         if use_docker:
-            cmd = [
-                "docker",
-                "run",
-                "--rm",
-                "--network=none",
-                "--memory=512m",
-                "--cpus=1",
-                "-v",
-                f"{work_dir.resolve()}:/workspace",
-                "-w",
-                "/workspace",
-                "-e",
-                "PYTHONPATH=/workspace",
-                "-e",
-                "PYTHONDONTWRITEBYTECODE=1",
-                self.config.docker_image,
-                "python",
-                "-m",
-                "pytest",
-                "-v",
-                "--tb=short",
-                f"--junitxml=/workspace/{junit_path.name}",
-                *targets,
-            ]
+            cmd = build_docker_pytest_command(
+                work_dir=work_dir,
+                targets=targets,
+                docker_image=self.config.docker_image,
+                junit_filename=junit_path.name,
+            )
             env = None
         else:
             cmd = [

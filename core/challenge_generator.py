@@ -217,8 +217,24 @@ class ChallengeGenerator:
             raise GenerationError(f"Unsupported generation mode: {mode}")
 
         if use_llm:
-            return self._generate_with_llm(analysis, count=count, seed=seed)
-        return self._generate_deterministic_fallback(analysis, count=count, seed=seed)
+            challenges = self._generate_with_llm(analysis, count=count, seed=seed)
+        else:
+            challenges = self._generate_deterministic_fallback(analysis, count=count, seed=seed)
+        return self._apply_verification_gates(challenges, analysis)
+
+    @staticmethod
+    def _apply_verification_gates(
+        challenges: List[Challenge], analysis: RepositoryAnalysis
+    ) -> List[Challenge]:
+        from services.challenge_generation.verifier import ChallengeVerificationGate
+
+        gate = ChallengeVerificationGate()
+        verified: List[Challenge] = []
+        for ch in challenges:
+            summary = gate.verify(ch, analysis, existing_challenges=verified)
+            ch.spec_metadata["verification"] = summary.to_dict()
+            verified.append(ch)
+        return verified
 
     def _generate_with_llm(
         self,

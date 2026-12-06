@@ -27,7 +27,33 @@ def _make_config(tmp_path: Path) -> Config:
         db_path=tmp_path / "generated" / "test.db",
         openai_api_key=None,
         prefer_docker=False,
+        allow_unsafe_local_for_tests=True,
     )
+
+
+def test_default_sandbox_unavailable_never_runs_host_code(tmp_path: Path):
+    strict_cfg = Config(
+        base_dir=tmp_path,
+        generated_dir=tmp_path / "generated",
+        repos_dir=tmp_path / "generated" / "repos",
+        challenges_dir=tmp_path / "generated" / "challenges",
+        reports_dir=tmp_path / "generated" / "reports",
+        sample_repo_dir=Path(__file__).resolve().parent.parent / "sample_repo",
+        db_path=tmp_path / "generated" / "strict.db",
+        openai_api_key=None,
+        prefer_docker=False,
+        allow_unsafe_local_for_tests=False,
+    )
+    ws = RepositoryManager(strict_cfg).ingest_local_directory(strict_cfg.sample_repo_dir, name="taskflow")
+    analysis = RepositoryAnalyzer(strict_cfg).analyze(ws)
+    ch = ChallengeGenerator(strict_cfg).generate(analysis, count=1, seed=42, mode="fallback")[0]
+    sol = SolutionGenerator(strict_cfg).generate(ch, analysis, mode="fallback")
+    suite = TestGenerator(strict_cfg).generate(ch, analysis, mode="fallback")
+
+    report = ValidationEngine(strict_cfg).validate(analysis, sol, suite)
+    assert report.overall_status == "UNAVAILABLE"
+    assert report.execution_status == "sandbox_unavailable"
+    assert "VALIDATION UNAVAILABLE" in report.sandbox_label
 
 
 def test_end_to_end_validation_passes_and_preserves_original_repo(tmp_path: Path):
@@ -53,7 +79,7 @@ def test_end_to_end_validation_passes_and_preserves_original_repo(tmp_path: Path
         assert report.failed_tests == 0
         assert report.existing_tests_status == "passed"
         assert report.existing_tests_passed >= 3
-        assert report.execution_mode == "local_subprocess_non_sandboxed"
+        assert report.execution_mode == "unsafe_local_test_only"
 
     after_files = sorted(p.relative_to(ws.root_path).as_posix() for p in ws.root_path.rglob("*") if p.is_file())
     assert before_files == after_files
