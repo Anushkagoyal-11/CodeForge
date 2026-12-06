@@ -126,6 +126,17 @@ def dashboard() -> Dict[str, Any]:
         for item in validations_raw
     ]
 
+    latest_analysis = json.loads(repos[0]["analysis_json"]) if repos else None
+    latest_bundle_extras: Dict[str, Any] = {"solution": None, "test_suite": None}
+    if recent_challenges:
+        first_cid = recent_challenges[0]["challenge"]["id"]
+        first_sol = db.get_solution(first_cid)
+        first_suite = db.get_test_suite(first_cid)
+        latest_bundle_extras = {
+            "solution": first_sol.to_dict() if first_sol else None,
+            "test_suite": first_suite.to_dict() if first_suite else None,
+        }
+
     return {
         "stats": stats,
         "repositories": [
@@ -141,6 +152,8 @@ def dashboard() -> Dict[str, Any]:
             }
             for r in repos
         ],
+        "latest_analysis": latest_analysis,
+        "latest_bundle": latest_bundle_extras,
         "recent_challenges": recent_challenges,
         "latest_validations": latest_validations,
         "latest_benchmark": benchmarks_raw[0]["data"] if benchmarks_raw else None,

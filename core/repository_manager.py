@@ -341,9 +341,13 @@ class RepositoryManager:
             # Prune ignored directories in-place
             kept_dirs: List[str] = []
             for d in sorted(dirnames):
-                if _is_ignored_part(d):
+                dir_path = Path(dirpath) / d
+                if dir_path.is_symlink():
                     ignored_count += 1
-                    shutil.rmtree(Path(dirpath) / d, ignore_errors=True)
+                    dir_path.unlink(missing_ok=True)
+                elif _is_ignored_part(d):
+                    ignored_count += 1
+                    shutil.rmtree(dir_path, ignore_errors=True)
                 else:
                     kept_dirs.append(d)
             dirnames[:] = kept_dirs
@@ -410,8 +414,12 @@ class RepositoryManager:
 
         temp_dir = Path(tempfile.mkdtemp(prefix="codeforge_work_"))
 
-        def _ignore(_dir: str, entries: List[str]) -> List[str]:
-            return [e for e in entries if _is_ignored_part(e) or is_secret_filename(e)]
+        def _ignore(directory: str, entries: List[str]) -> List[str]:
+            out: List[str] = []
+            for e in entries:
+                if _is_ignored_part(e) or is_secret_filename(e) or (Path(directory) / e).is_symlink():
+                    out.append(e)
+            return out
 
         shutil.copytree(source_root, temp_dir, dirs_exist_ok=True, ignore=_ignore)
         return temp_dir

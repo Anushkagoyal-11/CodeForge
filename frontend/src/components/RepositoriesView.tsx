@@ -7,7 +7,7 @@ import { RichInlineText, StatusPill } from "./Common";
 interface RepositoriesViewProps {
   analysis: RepositoryAnalysis | null;
   repositories: RepositorySummary[];
-  onAnalysisLoaded: (analysis: RepositoryAnalysis) => void;
+  onAnalysisLoaded: (analysis: RepositoryAnalysis) => Promise<void> | void;
   onGoToStudio: () => void;
 }
 
@@ -20,14 +20,17 @@ export function RepositoriesView({
   const [githubUrl, setGithubUrl] = useState("");
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const handleLoadSample = async () => {
     setError(null);
+    setStatusMsg(null);
     setLoading("sample");
     try {
       const res = await api.ingestSample();
-      onAnalysisLoaded(res.analysis);
+      await onAnalysisLoaded(res.analysis);
+      setStatusMsg(`Loaded bundled sample '${res.analysis.repo_name}'. Click 'Generate Challenges' to create tasks.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load sample repository.");
     } finally {
@@ -38,10 +41,12 @@ export function RepositoriesView({
   const handleGitHub = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setStatusMsg(null);
     setLoading("github");
     try {
       const res = await api.ingestGitHub(githubUrl);
-      onAnalysisLoaded(res.analysis);
+      await onAnalysisLoaded(res.analysis);
+      setStatusMsg(`Cloned and analyzed '${res.analysis.repo_name}' (${res.analysis.total_files} files). Click 'Generate Challenges' to create tasks for this repo.`);
       setGithubUrl("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to clone GitHub repository.");
@@ -54,10 +59,12 @@ export function RepositoriesView({
     const file = e.target.files?.[0];
     if (!file) return;
     setError(null);
+    setStatusMsg(null);
     setLoading("zip");
     try {
       const res = await api.ingestZip(file);
-      onAnalysisLoaded(res.analysis);
+      await onAnalysisLoaded(res.analysis);
+      setStatusMsg(`Extracted and analyzed '${res.analysis.repo_name}' (${res.analysis.total_files} files). Click 'Generate Challenges' to create tasks for this repo.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to extract ZIP archive.");
     } finally {
@@ -69,10 +76,11 @@ export function RepositoriesView({
   const handleSelectExisting = async (repoId: string) => {
     if (!repoId) return;
     setError(null);
+    setStatusMsg(null);
     setLoading("existing");
     try {
       const res = await api.getRepository(repoId);
-      onAnalysisLoaded(res.analysis);
+      await onAnalysisLoaded(res.analysis);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load saved analysis.");
     } finally {
@@ -119,6 +127,31 @@ export function RepositoriesView({
           }}
         >
           {error}
+        </div>
+      )}
+
+      {statusMsg && (
+        <div
+          style={{
+            marginTop: 20,
+            padding: "12px 16px",
+            borderRadius: 12,
+            background: "#EEF8F1",
+            border: "1px solid #C3E6CE",
+            color: "#1B6E39",
+            fontSize: 13.5,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <span>{statusMsg}</span>
+          <button type="button" className="cf-btn-primary cf-btn-sm" onClick={onGoToStudio}>
+            Generate Challenges
+            <ArrowRight size={14} />
+          </button>
         </div>
       )}
 

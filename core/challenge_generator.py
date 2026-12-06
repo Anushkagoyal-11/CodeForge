@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
@@ -301,7 +302,8 @@ Repository Context:
         if not relevant and analysis.important_files:
             relevant = [analysis.important_files[0]]
 
-        cid = f"chg-{uuid.uuid4().hex[:8]}"
+        repo_hash = hashlib.sha1(analysis.repo_id.encode("utf-8")).hexdigest()[:6]
+        cid = f"chg-{repo_hash}-{uuid.uuid4().hex[:8]}"
         return Challenge(
             id=cid,
             repo_id=analysis.repo_id,
@@ -400,7 +402,8 @@ Repository Context:
         variant_num: int,
     ) -> Challenge:
         repo_name = analysis.repo_name
-        cid = f"chg-{seed}-{index + 1}-{archetype[:6]}"
+        repo_hash = hashlib.sha1(analysis.repo_id.encode("utf-8")).hexdigest()[:6]
+        cid = f"chg-{repo_hash}-{seed}-{index + 1}-{archetype[:6]}"
         suffix = f" (Variant {variant_num})" if variant_num > 1 else ""
         mod_stem = Path(mod.path).stem
 

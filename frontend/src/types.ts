@@ -221,6 +221,11 @@ export interface BenchmarkReport {
 export interface DashboardPayload {
   stats: DashboardStats;
   repositories: RepositorySummary[];
+  latest_analysis?: RepositoryAnalysis | null;
+  latest_bundle?: {
+    solution: ReferenceSolution | null;
+    test_suite: GeneratedTestSuite | null;
+  };
   recent_challenges: {
     challenge: Challenge;
     quality: QualityReport | null;

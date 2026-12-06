@@ -64,18 +64,66 @@ export default function App() {
   const [validationMap, setValidationMap] = useState<Record<string, ValidationReport>>({});
   const [qualityMap, setQualityMap] = useState<Record<string, QualityReport>>({});
 
+  const hydrateRepoChallenges = useCallback(async (repoId: string) => {
+    try {
+      const res = await api.listChallenges(repoId);
+      const repoChallenges = res.items.map((i) => i.challenge);
+      const nextQual: Record<string, QualityReport> = {};
+      const nextVal: Record<string, ValidationReport> = {};
+      const nextSol: Record<string, ReferenceSolution> = {};
+      const nextTests: Record<string, GeneratedTestSuite> = {};
+
+      res.items.forEach((item) => {
+        if (item.quality) nextQual[item.challenge.id] = item.quality;
+        if (item.validation) nextVal[item.challenge.id] = item.validation;
+      });
+
+      // Hydrate solution/tests for the primary challenge if already saved
+      if (repoChallenges.length > 0) {
+        try {
+          const bundle = await api.getChallengeBundle(repoChallenges[0].id);
+          if (bundle.solution) nextSol[repoChallenges[0].id] = bundle.solution;
+          if (bundle.test_suite) nextTests[repoChallenges[0].id] = bundle.test_suite;
+          if (bundle.validation) nextVal[repoChallenges[0].id] = bundle.validation;
+          if (bundle.quality) nextQual[repoChallenges[0].id] = bundle.quality;
+        } catch {
+          // ignore
+        }
+      }
+
+      setChallenges(repoChallenges);
+      setSelectedChallengeId(repoChallenges[0]?.id ?? null);
+      setQualityMap(nextQual);
+      setValidationMap(nextVal);
+      setSolutionMap(nextSol);
+      setTestSuiteMap(nextTests);
+    } catch {
+      setChallenges([]);
+      setSelectedChallengeId(null);
+    }
+  }, []);
+
   const refreshDashboard = useCallback(async () => {
     try {
       const data = await api.getDashboard();
       setDashboard(data);
+      return data;
     } catch {
-      // Backend might not be connected during static preview
+      return null;
     }
   }, []);
 
   useEffect(() => {
-    refreshDashboard();
-  }, [refreshDashboard]);
+    refreshDashboard().then((data) => {
+      if (data?.latest_analysis) {
+        setAnalysis((prev) => {
+          if (prev) return prev;
+          hydrateRepoChallenges(data.latest_analysis!.repo_id);
+          return data.latest_analysis!;
+        });
+      }
+    });
+  }, [refreshDashboard, hydrateRepoChallenges]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
@@ -87,11 +135,37 @@ export default function App() {
     setSurface("workspace");
   };
 
-  const handleAnalysisLoaded = (loaded: RepositoryAnalysis) => {
+  const handleAnalysisLoaded = async (loaded: RepositoryAnalysis) => {
     setAnalysis(loaded);
-    setChallenges([]);
-    setSelectedChallengeId(null);
-    refreshDashboard();
+    setSolutionMap({});
+    setTestSuiteMap({});
+    setValidationMap({});
+    setQualityMap({});
+    await hydrateRepoChallenges(loaded.repo_id);
+    await refreshDashboard();
+  };
+
+  const handleSelectChallenge = async (id: string) => {
+    setSelectedChallengeId(id);
+    if (!solutionMap[id] && !testSuiteMap[id]) {
+      try {
+        const bundle = await api.getChallengeBundle(id);
+        if (bundle.solution) {
+          setSolutionMap((prev) => ({ ...prev, [id]: bundle.solution! }));
+        }
+        if (bundle.test_suite) {
+          setTestSuiteMap((prev) => ({ ...prev, [id]: bundle.test_suite! }));
+        }
+        if (bundle.validation) {
+          setValidationMap((prev) => ({ ...prev, [id]: bundle.validation! }));
+        }
+        if (bundle.quality) {
+          setQualityMap((prev) => ({ ...prev, [id]: bundle.quality! }));
+        }
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const handleChallengesGenerated = (items: { challenge: Challenge; quality: QualityReport }[]) => {
@@ -293,7 +367,7 @@ export default function App() {
                       selectedChallengeId={activeChallengeId}
                       qualityMap={qualityMap}
                       onChallengesGenerated={handleChallengesGenerated}
-                      onSelectChallenge={setSelectedChallengeId}
+                      onSelectChallenge={handleSelectChallenge}
                       onGoToRepositories={() => setActiveTab("repositories")}
                       onGoToSolutions={() => setActiveTab("solutions")}
                       onGoToValidation={() => setActiveTab("validation")}
@@ -306,7 +380,7 @@ export default function App() {
                       challenges={challenges}
                       selectedChallengeId={activeChallengeId}
                       solutionMap={solutionMap}
-                      onSelectChallenge={setSelectedChallengeId}
+                      onSelectChallenge={handleSelectChallenge}
                       onSolutionGenerated={(cid, sol, qual) => {
                         setSolutionMap((prev) => ({ ...prev, [cid]: sol }));
                         setQualityMap((prev) => ({ ...prev, [cid]: qual }));
@@ -327,7 +401,7 @@ export default function App() {
                       testSuiteMap={testSuiteMap}
                       validationMap={validationMap}
                       qualityMap={qualityMap}
-                      onSelectChallenge={setSelectedChallengeId}
+                      onSelectChallenge={handleSelectChallenge}
                       onTestsGenerated={(cid, suite, qual) => {
                         setTestSuiteMap((prev) => ({ ...prev, [cid]: suite }));
                         setQualityMap((prev) => ({ ...prev, [cid]: qual }));

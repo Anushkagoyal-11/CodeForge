@@ -44,6 +44,12 @@ def test_deterministic_fallback_challenges_and_repeatability(tmp_path: Path):
     assert [c.title for c in run1] == [c.title for c in run2]
     assert [c.technical_requirements for c in run1] == [c.technical_requirements for c in run2]
 
+    # Different repo_ids with the same seed must produce distinct challenge IDs (no DB collision)
+    ws_other = RepositoryManager(cfg).ingest_local_directory(cfg.sample_repo_dir, name="taskflow-other")
+    analysis_other = RepositoryAnalyzer(cfg).analyze(ws_other)
+    run_other = gen.generate(analysis_other, count=3, seed=42, mode="fallback")
+    assert set(c.id for c in run1).isdisjoint(set(c.id for c in run_other))
+
 
 def test_llm_mode_requires_api_key(tmp_path: Path):
     cfg = _make_config(tmp_path)

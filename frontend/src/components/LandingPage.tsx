@@ -23,19 +23,44 @@ export function LandingPage({ dashboard, onLaunch }: LandingPageProps) {
   const [proofTab, setProofTab] = useState<"solution" | "tests" | "validation">("solution");
 
   const stats = dashboard?.stats;
+  const latestAnalysis = dashboard?.latest_analysis ?? null;
+  const latestBundle = dashboard?.latest_bundle;
   const sampleChallenge = dashboard?.recent_challenges?.[0]?.challenge;
   const sampleQuality = dashboard?.recent_challenges?.[0]?.quality;
-  const sampleValidation = dashboard?.recent_challenges?.[0]?.validation;
+  const sampleValidation =
+    dashboard?.recent_challenges?.[0]?.validation ?? dashboard?.latest_validations?.[0]?.report;
   const latestBench = dashboard?.latest_benchmark;
 
-  const diversityPct = latestBench ? `${(latestBench.diversity_score * 100).toFixed(1)}%` : "88.6%";
+  const showcaseRepoName = latestAnalysis?.repo_name ?? "No repository loaded yet";
+  const showcaseTreeSnippet = latestAnalysis
+    ? latestAnalysis.directory_tree.split("\n").slice(0, 7).join("\n")
+    : `Upload a .zip archive or paste\na public github.com URL to\ninspect your codebase AST.`;
+
+  const previewModules = latestAnalysis
+    ? latestAnalysis.modules
+        .filter((m) => !m.is_test && (m.classes.length > 0 || m.functions.length > 0))
+        .slice(0, 3)
+        .map((m) => {
+          const syms = [
+            ...m.classes.map((c) => c.name),
+            ...m.functions.map((f) => f.name),
+          ].slice(0, 4);
+          return {
+            file: m.path,
+            symbols: syms.length ? syms.join(", ") : `${m.lines} lines`,
+            note: `${m.lines} lines · ${m.classes.length} class(es), ${m.functions.length} fn(s)`,
+          };
+        })
+    : [];
+
+  const diversityPct = latestBench ? `${(latestBench.diversity_score * 100).toFixed(1)}%` : "—";
   const uniquenessLabel = latestBench
     ? `${latestBench.unique_count} / ${latestBench.generated_count}`
-    : "5 / 5";
+    : "—";
   const repeatabilityPct = latestBench
     ? `${(latestBench.repeatability_match_rate * 100).toFixed(0)}%`
-    : "100%";
-  const qualityScore = sampleQuality ? `${sampleQuality.total_score.toFixed(1)}` : "94.1";
+    : "—";
+  const qualityScore = sampleQuality ? `${sampleQuality.total_score.toFixed(1)}` : "—";
 
   return (
     <div style={{ background: "#FFFFFF", color: "#1D1D1F" }}>
@@ -167,7 +192,9 @@ export function LandingPage({ dashboard, onLaunch }: LandingPageProps) {
                   <span style={{ fontWeight: 600, color: "#1D1D1F" }}>CodeForge Studio</span>
                   <span>/</span>
                   <span className="mono">
-                    {sampleChallenge ? sampleChallenge.target_module : "taskflow/scheduler.py"}
+                    {sampleChallenge
+                      ? sampleChallenge.target_module
+                      : latestAnalysis?.important_files?.[0] ?? "repository"}
                   </span>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -175,7 +202,7 @@ export function LandingPage({ dashboard, onLaunch }: LandingPageProps) {
                     <CheckCircle2 size={12} />
                     {sampleValidation
                       ? `${sampleValidation.passed_tests}/${sampleValidation.total_tests} Pytest Passed`
-                      : "5/5 Pytest Passed"}
+                      : "Ready for validation"}
                   </span>
                   <span className="cf-pill">Quality {qualityScore}/100</span>
                 </div>
@@ -218,13 +245,9 @@ export function LandingPage({ dashboard, onLaunch }: LandingPageProps) {
                   <pre
                     className="cf-code-block"
                     style={{ marginTop: 14, fontSize: 11.2, padding: "14px 14px", lineHeight: 1.6 }}
-                  >{`taskflow/
-├── __init__.py     (4 exports)
-├── models.py       TaskItem
-├── scheduler.py    TaskScheduler
-├── billing.py      invoice_total
-└── tests/
-    └── test_taskflow.py (3 pass)`}</pre>
+                  >
+                    {showcaseTreeSnippet}
+                  </pre>
                 </div>
 
                 <div
@@ -311,14 +334,9 @@ export function LandingPage({ dashboard, onLaunch }: LandingPageProps) {
                       className="cf-terminal-body"
                       style={{ padding: "12px 14px", fontSize: 11.2, whiteSpace: "pre" }}
                     >
-                      {`pytest -v tests/test_codeforge.py
-test_normal ............ PASSED
-test_edge_boundaries ... PASSED
-test_invalid_inputs .... PASSED
-test_error_handling .... PASSED
-test_regression ........ PASSED
--------------------------------
-5 passed · existing suite: PASS`}
+                      {sampleValidation?.raw_output
+                        ? sampleValidation.raw_output.split("\n").slice(-6).join("\n")
+                        : `Select a challenge and run\nisolated Pytest validation\nin the Workspace.`}
                     </div>
                   </div>
                 </div>
@@ -428,51 +446,53 @@ test_regression ........ PASSED
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
                     <GitBranch size={16} color="#0071E3" />
-                    <span>taskflow-sample</span>
+                    <span>{showcaseRepoName}</span>
                   </div>
-                  <span className="cf-pill">Python · Pytest</span>
+                  <span className="cf-pill">
+                    {latestAnalysis
+                      ? `${latestAnalysis.primary_language} · ${latestAnalysis.total_files} files`
+                      : "ZIP / GitHub"}
+                  </span>
                 </div>
 
                 <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
-                  {[
-                    {
-                      file: "taskflow/scheduler.py",
-                      symbols: "TaskScheduler (add_task, transition_status, next_open_tasks)",
-                      note: "Candidate: retry & batch guard",
-                    },
-                    {
-                      file: "taskflow/billing.py",
-                      symbols: "calculate_invoice_total, summarize_owner_billing",
-                      note: "Candidate: audit trail & caching",
-                    },
-                    {
-                      file: "taskflow/models.py",
-                      symbols: "TaskItem (dataclass, to_dict)",
-                      note: "Candidate: query pagination & validation",
-                    },
-                  ].map((item) => (
+                  {previewModules.length > 0 ? (
+                    previewModules.map((item) => (
+                      <div
+                        key={item.file}
+                        style={{
+                          background: "#F5F5F7",
+                          borderRadius: 12,
+                          padding: "13px 15px",
+                        }}
+                      >
+                        <div
+                          className="mono"
+                          style={{ fontSize: 12.5, fontWeight: 600, color: "#1D1D1F" }}
+                        >
+                          {item.file}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "#6E6E73", marginTop: 4 }}>
+                          {item.symbols}
+                        </div>
+                        <div style={{ fontSize: 12, color: "#0071E3", marginTop: 5, fontWeight: 500 }}>
+                          {item.note}
+                        </div>
+                      </div>
+                    ))
+                  ) : (
                     <div
-                      key={item.file}
                       style={{
                         background: "#F5F5F7",
                         borderRadius: 12,
-                        padding: "13px 15px",
+                        padding: "18px 16px",
+                        fontSize: 13.5,
+                        color: "#6E6E73",
                       }}
                     >
-                      <div
-                        className="mono"
-                        style={{ fontSize: 12.5, fontWeight: 600, color: "#1D1D1F" }}
-                      >
-                        {item.file}
-                      </div>
-                      <div style={{ fontSize: 12.5, color: "#6E6E73", marginTop: 4 }}>
-                        {item.symbols}
-                      </div>
-                      <div style={{ fontSize: 12, color: "#0071E3", marginTop: 5, fontWeight: 500 }}>
-                        {item.note}
-                      </div>
+                      Upload a repository ZIP or clone a public GitHub URL in <strong>Repositories</strong> to inspect its AST structure here.
                     </div>
-                  ))}
+                  )}
                 </div>
               </div>
             </SectionReveal>
@@ -494,8 +514,12 @@ test_regression ........ PASSED
             <SectionReveal delay={0.08}>
               <div className="cf-surface" style={{ padding: 28 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span className="cf-pill cf-pill-accent">Intermediate</span>
-                  <span style={{ fontSize: 12.5, color: "#6E6E73" }}>Est. 45–60 minutes</span>
+                  <span className="cf-pill cf-pill-accent">
+                    {sampleChallenge?.difficulty_level ?? "Intermediate"}
+                  </span>
+                  <span style={{ fontSize: 12.5, color: "#6E6E73" }}>
+                    {sampleChallenge?.estimated_completion_time ?? "45–60 minutes"}
+                  </span>
                 </div>
                 <h3
                   style={{
@@ -505,11 +529,18 @@ test_regression ........ PASSED
                     margin: "14px 0 10px",
                   }}
                 >
-                  Implement Structured Audit Trail &amp; Metrics Hook for calculate_invoice_total
+                  {sampleChallenge ? (
+                    <RichInlineText text={sampleChallenge.title} />
+                  ) : (
+                    "Generate repo-grounded engineering tasks"
+                  )}
                 </h3>
                 <p style={{ fontSize: 14, color: "#6E6E73", lineHeight: 1.6, margin: 0 }}>
-                  Capture latency, actor attribution, error metadata, bounded retention, and JSON
-                  export without altering existing invoice calculation contracts.
+                  {sampleChallenge ? (
+                    <RichInlineText text={sampleChallenge.problem_description} />
+                  ) : (
+                    "Every challenge references actual files, classes, and functions discovered in your codebase."
+                  )}
                 </p>
 
                 <hr className="cf-divider" style={{ margin: "18px 0" }} />
@@ -520,9 +551,15 @@ test_regression ........ PASSED
                       Requirements
                     </div>
                     <ul style={{ margin: "8px 0 0", paddingLeft: 16, fontSize: 12.5, color: "#1D1D1F", lineHeight: 1.6 }}>
-                      <li>Define AuditEvent &amp; AuditTrail</li>
-                      <li>Track latency via perf_counter</li>
-                      <li>Filter by status, action, actor</li>
+                      {(sampleChallenge?.technical_requirements.slice(0, 3) ?? [
+                        "Concrete module & symbol targets",
+                        "Strict input & error contracts",
+                        "Zero regressions on existing tests",
+                      ]).map((req, i) => (
+                        <li key={i}>
+                          <RichInlineText text={req} />
+                        </li>
+                      ))}
                     </ul>
                   </div>
                   <div>
@@ -530,9 +567,15 @@ test_regression ........ PASSED
                       Edge Cases
                     </div>
                     <ul style={{ margin: "8px 0 0", paddingLeft: 16, fontSize: 12.5, color: "#1D1D1F", lineHeight: 1.6 }}>
-                      <li>Empty or whitespace actions</li>
-                      <li>Negative duration rejection</li>
-                      <li>Bounded capacity eviction</li>
+                      {(sampleChallenge?.edge_cases.slice(0, 3) ?? [
+                        "Boundary & empty inputs",
+                        "Invalid type rejection",
+                        "Exception propagation",
+                      ]).map((ec, i) => (
+                        <li key={i}>
+                          <RichInlineText text={ec} />
+                        </li>
+                      ))}
                     </ul>
                   </div>
                 </div>
@@ -656,21 +699,11 @@ test_regression ........ PASSED
                       exit={{ opacity: 0, y: -6 }}
                       transition={{ duration: 0.22, ease: APPLE_EASE }}
                     >
-                      <pre className="cf-code-block">{`class AuditTrail:
-    def __init__(self, max_events: int = 1000) -> None:
-        if isinstance(max_events, bool) or not isinstance(max_events, int) or max_events <= 0:
-            raise ValueError("max_events must be a positive integer.")
-        self._events = deque(maxlen=max_events)
-
-    def track(self, action: str, fn: Callable[..., T], *args, **kwargs) -> T:
-        start = time.perf_counter()
-        try:
-            result = fn(*args, **kwargs)
-            self.record(action=action, status="success", duration_ms=(time.perf_counter() - start) * 1000.0)
-            return result
-        except Exception as exc:
-            self.record(action=action, status="error", metadata={"error_type": type(exc).__name__})
-            raise`}</pre>
+                      <pre className="cf-code-block">
+                        {latestBundle?.solution?.file_changes?.[0]?.content
+                          ? latestBundle.solution.file_changes[0].content.split("\n").slice(0, 16).join("\n")
+                          : `# Generate a reference implementation in Solutions\n# to inspect the full working patch and unified diff here.`}
+                      </pre>
                     </motion.div>
                   )}
 
@@ -682,14 +715,11 @@ test_regression ........ PASSED
                       exit={{ opacity: 0, y: -6 }}
                       transition={{ duration: 0.22, ease: APPLE_EASE }}
                     >
-                      <pre className="cf-code-block">{`# Independent specification suite: normal, edge, invalid, error, regression
-def test_error_handling_track_logs_and_reraises_exception():
-    trail = AuditTrail()
-    with pytest.raises(KeyError):
-        trail.track("lookup", lambda: (_ for _ in ()).throw(KeyError("missing")))
-    errors = trail.query(status="error")
-    assert len(errors) == 1
-    assert errors[0].metadata["error_type"] == "KeyError"`}</pre>
+                      <pre className="cf-code-block">
+                        {latestBundle?.test_suite?.test_code
+                          ? latestBundle.test_suite.test_code.split("\n").slice(0, 16).join("\n")
+                          : `# Generate an automated Pytest suite in Validation\n# covering normal, edge, invalid, error, and regression tests.`}
+                      </pre>
                     </motion.div>
                   )}
 
@@ -703,13 +733,18 @@ def test_error_handling_track_logs_and_reraises_exception():
                     >
                       <div className="cf-terminal">
                         <div className="cf-terminal-bar">
-                          <span>Execution Sandbox · Isolated Temp Workspace</span>
-                          <span style={{ color: "#1B6E39", fontWeight: 600 }}>VALIDATED</span>
+                          <span>
+                            {sampleValidation?.sandbox_label ?? "Execution Sandbox · Isolated Temp Workspace"}
+                          </span>
+                          <span style={{ color: "#1B6E39", fontWeight: 600 }}>
+                            {sampleValidation?.overall_status ?? "PENDING"}
+                          </span>
                         </div>
-                        <div className="cf-terminal-body">{`$ python -m pytest -v tests/test_codeforge_audit.py
-5 passed in 0.04s
-$ python -m pytest -v sample_repo/tests/test_taskflow.py
-3 passed in 0.03s (zero regressions)`}</div>
+                        <div className="cf-terminal-body">
+                          {sampleValidation?.raw_output
+                            ? sampleValidation.raw_output
+                            : "Run isolated validation in the Workspace to inspect real Pytest execution output here."}
+                        </div>
                       </div>
                     </motion.div>
                   )}
