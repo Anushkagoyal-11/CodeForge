@@ -1,0 +1,4 @@
+challenge_id,title,difficulty,archetype,target_module,generation_mode,solution_generated,tests_generated,total_tests,passed_tests,failed_tests,validation_status,quality_score,duration_seconds
+chg-42-1-rate_l,Add Sliding-Window Quota & Rate Limiter for `TaskItem`,Intermediate,rate_limiter,taskflow/models.py,fallback,True,True,5,5,0,VALIDATED,93.6,0.276
+chg-42-2-batch_,Build Fault-Tolerant Batch Runner & Retry Pipeline for `TaskScheduler`,Intermediate,batch_runner,taskflow/scheduler.py,fallback,True,True,5,5,0,VALIDATED,92.4,0.276
+chg-42-3-audit_,Implement Structured Audit Trail & Metrics Hook for `calculate_invoice_total`,Beginner,audit_trail,taskflow/billing.py,fallback,True,True,5,5,0,VALIDATED,96.0,0.275

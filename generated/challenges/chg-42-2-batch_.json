@@ -1,0 +1,82 @@
+{
+  "challenge": {
+    "id": "chg-42-2-batch_",
+    "repo_id": "taskflow-sample-9fd4dba0",
+    "title": "Build Fault-Tolerant Batch Runner & Retry Pipeline for `TaskScheduler`",
+    "problem_description": "Currently `taskflow/scheduler.py` processes single items via `TaskScheduler`, forcing callers to write ad-hoc loops without retry logic or partial-failure reporting. Build `taskflow/batch_runner.py` providing `BatchItemResult`, `BatchSummary`, and `BatchRunner` to execute batches safely against `taskflow/scheduler.py` callables.",
+    "business_context": "Production workflows in `taskflow-sample` need bulk processing over `scheduler` operations so one malformed record does not abort an entire job.",
+    "technical_requirements": [
+      "Create `taskflow/batch_runner.py` with `BatchRunner(handler, max_retries: int = 1, stop_on_error: bool = False)`.",
+      "Expose `run(items: Iterable[Any]) -> BatchSummary` capturing `total`, `succeeded`, `failed`, and per-item `BatchItemResult` objects.",
+      "Retry transient failures up to `max_retries` times before recording the final error message.",
+      "Support `stop_on_error=True` to halt remaining items immediately when an item fails after retries.",
+      "Include a convenience factory `build_scheduler_batch_runner(handler)` compatible with `taskflow/scheduler.py::TaskScheduler`."
+    ],
+    "acceptance_criteria": [
+      "Valid batches return `succeeded == len(items)` and preserve input ordering in `results`.",
+      "Mixed valid/invalid items record failures per index while continuing processing when `stop_on_error=False`.",
+      "Transient errors succeed when a retry passes within `max_retries`.",
+      "Existing `taskflow/scheduler.py` behavior remains completely unaffected."
+    ],
+    "expected_behavior": "`BatchRunner.run(items)` returns a `BatchSummary` with `success_rate` and detailed per-item statuses; invalid configuration (`max_retries < 0` or non-callable `handler`) raises `ValueError`/`TypeError`.",
+    "edge_cases": [
+      "Empty iterable produces `total=0, succeeded=0, failed=0, success_rate=1.0`.",
+      "Passing `None` or a raw string/dict instead of a list of items is handled cleanly or rejected with `TypeError`.",
+      "Negative `max_retries` raises `ValueError` at initialization.",
+      "`stop_on_error=True` leaves subsequent items marked as skipped or unexecuted."
+    ],
+    "difficulty_level": "Intermediate",
+    "estimated_completion_time": "50-70 minutes",
+    "relevant_files": [
+      "taskflow/scheduler.py",
+      "tests/conftest.py"
+    ],
+    "generation_mode": "fallback",
+    "seed": 42,
+    "archetype": "batch_runner",
+    "target_module": "taskflow/scheduler.py",
+    "target_symbol": "TaskScheduler",
+    "spec_metadata": {
+      "target_file": "taskflow/batch_runner.py",
+      "pkg_prefix": "taskflow/"
+    },
+    "created_at": "2026-12-06T08:13:19.245640+00:00"
+  },
+  "quality": {
+    "challenge_id": "chg-42-2-batch_",
+    "total_score": 51.4,
+    "grade": "D",
+    "breakdown": {
+      "requirement_completeness": {
+        "score": 20.0,
+        "max": 20
+      },
+      "realism": {
+        "score": 10.4,
+        "max": 15
+      },
+      "repository_relevance": {
+        "score": 12.0,
+        "max": 15
+      },
+      "edge_case_coverage": {
+        "score": 9.0,
+        "max": 15
+      },
+      "test_coverage": {
+        "score": 0.0,
+        "max": 20
+      },
+      "reference_solution_validity": {
+        "score": 0.0,
+        "max": 15
+      }
+    },
+    "notes": [
+      "Edge-case test alignment not yet evaluated (no test suite attached).",
+      "Automated test suite has not been generated yet.",
+      "Reference solution has not been generated or validated yet."
+    ],
+    "evaluation_principle": "High test pass rate only validates functional consistency (up to 15/100 points); overall quality depends equally on requirement completeness, realism, repository relevance, test diversity, and edge-case depth."
+  }
+}

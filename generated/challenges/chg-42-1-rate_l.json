@@ -1,0 +1,78 @@
+{
+  "challenge": {
+    "id": "chg-42-1-rate_l",
+    "repo_id": "taskflow-sample-fe2949f0",
+    "title": "Add Sliding-Window Quota & Rate Limiter for `TaskItem`",
+    "problem_description": "Requests routed to `TaskItem` in `taskflow/models.py` have no per-client throttling. Implement `taskflow/rate_limiter.py` with `RateLimitExceeded` and `SlidingWindowRateLimiter` to enforce configurable per-key request quotas over a rolling time window.",
+    "business_context": "To protect `taskflow-sample` services from bursts or noisy tenants hitting `models`, engineering needs deterministic rate limiting with clear retry-after diagnostics.",
+    "technical_requirements": [
+      "Create `taskflow/rate_limiter.py` with `SlidingWindowRateLimiter(limit: int, window_seconds: float, clock=time.monotonic)`.",
+      "Implement `allow(key: str) -> bool`, `check(key: str) -> None` (raising `RateLimitExceeded` with `retry_after`), `remaining(key: str) -> int`, and `reset(key: Optional[str] = None)`.",
+      "Include a `guard(key: str, fn, *args, **kwargs)` helper to protect calls targeting `TaskItem`.",
+      "Prune expired timestamps outside `[now - window_seconds, now]` accurately using the injected clock.",
+      "Reject empty keys and non-positive `limit` / `window_seconds` with `ValueError`."
+    ],
+    "acceptance_criteria": [
+      "Up to `limit` calls within `window_seconds` succeed; the `(limit + 1)`-th call is blocked.",
+      "Once the time window advances past old timestamps, quota becomes available again.",
+      "`RateLimitExceeded` exposes `key` and non-negative `retry_after` seconds.",
+      "Isolated keys do not consume each other's quota."
+    ],
+    "expected_behavior": "`allow(key)` returns `True` while remaining quota > 0 and `False` once exhausted; `check(key)` raises `RateLimitExceeded` when quota is exhausted.",
+    "edge_cases": [
+      "`limit <= 0` or `window_seconds <= 0` raises `ValueError`.",
+      "Empty or non-string `key` raises `ValueError`.",
+      "Exact boundary expiration (`now - oldest == window_seconds`) frees the slot.",
+      "`reset(None)` clears all keys while `reset(key)` clears only that key."
+    ],
+    "difficulty_level": "Intermediate",
+    "estimated_completion_time": "45-60 minutes",
+    "relevant_files": [
+      "taskflow/models.py",
+      "tests/conftest.py"
+    ],
+    "generation_mode": "fallback",
+    "seed": 42,
+    "archetype": "rate_limiter",
+    "target_module": "taskflow/models.py",
+    "target_symbol": "TaskItem",
+    "spec_metadata": {
+      "target_file": "taskflow/rate_limiter.py",
+      "pkg_prefix": "taskflow/"
+    },
+    "created_at": "2026-12-06T08:12:00.169848+00:00"
+  },
+  "quality": {
+    "challenge_id": "chg-42-1-rate_l",
+    "total_score": 93.6,
+    "grade": "A",
+    "breakdown": {
+      "requirement_completeness": {
+        "score": 20.0,
+        "max": 20
+      },
+      "realism": {
+        "score": 11.6,
+        "max": 15
+      },
+      "repository_relevance": {
+        "score": 12.0,
+        "max": 15
+      },
+      "edge_case_coverage": {
+        "score": 15.0,
+        "max": 15
+      },
+      "test_coverage": {
+        "score": 20.0,
+        "max": 20
+      },
+      "reference_solution_validity": {
+        "score": 15.0,
+        "max": 15
+      }
+    },
+    "notes": [],
+    "evaluation_principle": "High test pass rate only validates functional consistency (up to 15/100 points); overall quality depends equally on requirement completeness, realism, repository relevance, test diversity, and edge-case depth."
+  }
+}

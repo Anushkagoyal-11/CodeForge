@@ -1,0 +1,148 @@
+{
+  "benchmark_id": "bench-e45f491e",
+  "repo_id": "taskflow-sample-382d60dc",
+  "repo_name": "taskflow-sample",
+  "seed": 42,
+  "mode": "fallback",
+  "requested_count": 5,
+  "generated_count": 5,
+  "similarity_threshold": 0.65,
+  "diversity_score": 0.8858,
+  "avg_pairwise_similarity": 0.1142,
+  "duplicate_pairs": [],
+  "unique_count": 5,
+  "repeatability_verified": true,
+  "repeatability_match_rate": 1.0,
+  "solution_success_rate": 1.0,
+  "validation_pass_rate": 1.0,
+  "test_pass_rate": 1.0,
+  "avg_quality_score": 94.08,
+  "difficulty_distribution": {
+    "Intermediate": 3,
+    "Beginner": 2
+  },
+  "file_coverage_ratio": 0.75,
+  "total_duration_seconds": 1.428,
+  "items": [
+    {
+      "challenge_id": "chg-42-1-rate_l",
+      "title": "Add Sliding-Window Quota & Rate Limiter for `TaskItem`",
+      "difficulty": "Intermediate",
+      "archetype": "rate_limiter",
+      "target_module": "taskflow/models.py",
+      "generation_mode": "fallback",
+      "solution_generated": true,
+      "tests_generated": true,
+      "total_tests": 5,
+      "passed_tests": 5,
+      "failed_tests": 0,
+      "validation_status": "VALIDATED",
+      "quality_score": 93.6,
+      "duration_seconds": 0.291
+    },
+    {
+      "challenge_id": "chg-42-2-batch_",
+      "title": "Build Fault-Tolerant Batch Runner & Retry Pipeline for `TaskScheduler`",
+      "difficulty": "Intermediate",
+      "archetype": "batch_runner",
+      "target_module": "taskflow/scheduler.py",
+      "generation_mode": "fallback",
+      "solution_generated": true,
+      "tests_generated": true,
+      "total_tests": 5,
+      "passed_tests": 5,
+      "failed_tests": 0,
+      "validation_status": "VALIDATED",
+      "quality_score": 92.4,
+      "duration_seconds": 0.285
+    },
+    {
+      "challenge_id": "chg-42-3-audit_",
+      "title": "Implement Structured Audit Trail & Metrics Hook for `calculate_invoice_total`",
+      "difficulty": "Beginner",
+      "archetype": "audit_trail",
+      "target_module": "taskflow/billing.py",
+      "generation_mode": "fallback",
+      "solution_generated": true,
+      "tests_generated": true,
+      "total_tests": 5,
+      "passed_tests": 5,
+      "failed_tests": 0,
+      "validation_status": "VALIDATED",
+      "quality_score": 96.0,
+      "duration_seconds": 0.28
+    },
+    {
+      "challenge_id": "chg-42-4-query_",
+      "title": "Build Filtering, Sorting & Cursor/Page Paginator for `models`",
+      "difficulty": "Beginner",
+      "archetype": "query_paginator",
+      "target_module": "taskflow/models.py",
+      "generation_mode": "fallback",
+      "solution_generated": true,
+      "tests_generated": true,
+      "total_tests": 5,
+      "passed_tests": 5,
+      "failed_tests": 0,
+      "validation_status": "VALIDATED",
+      "quality_score": 93.6,
+      "duration_seconds": 0.282
+    },
+    {
+      "challenge_id": "chg-42-5-ttl_ca",
+      "title": "Add Bounded TTL Result Cache for `TaskScheduler` in `scheduler`",
+      "difficulty": "Intermediate",
+      "archetype": "ttl_cache",
+      "target_module": "taskflow/scheduler.py",
+      "generation_mode": "fallback",
+      "solution_generated": true,
+      "tests_generated": true,
+      "total_tests": 5,
+      "passed_tests": 5,
+      "failed_tests": 0,
+      "validation_status": "VALIDATED",
+      "quality_score": 94.8,
+      "duration_seconds": 0.282
+    }
+  ],
+  "pairwise_matrix": [
+    [
+      1.0,
+      0.1149,
+      0.1597,
+      0.1192,
+      0.1301
+    ],
+    [
+      0.1149,
+      1.0,
+      0.0922,
+      0.0964,
+      0.129
+    ],
+    [
+      0.1597,
+      0.0922,
+      1.0,
+      0.1151,
+      0.1083
+    ],
+    [
+      0.1192,
+      0.0964,
+      0.1151,
+      1.0,
+      0.0775
+    ],
+    [
+      0.1301,
+      0.129,
+      0.1083,
+      0.0775,
+      1.0
+    ]
+  ],
+  "json_path": "/Users/panda11/.gemini/codeforge/generated/reports/bench-e45f491e.json",
+  "csv_path": "/Users/panda11/.gemini/codeforge/generated/reports/bench-e45f491e.csv",
+  "created_at": "2026-12-06T07:26:46.892068+00:00"
+}
